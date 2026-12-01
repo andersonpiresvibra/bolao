@@ -904,10 +904,10 @@ export async function handleApiRequest(request: Request): Promise<Response> {
     if (auth.errorResponse) return auth.errorResponse;
     try {
       const result = await sendPushToUser(auth.actor.id, {
-        title: 'Bolão & Loterias — Notificações Ativas',
-        body: `Olá ${auth.actor.name}! Você receberá avisos em segundo plano sobre Pix e resultados.`,
+        title: 'Volant — Notificações Ativas',
+        body: `Olá ${auth.actor.name}! Você receberá avisos em segundo plano sobre Pix e resultados no Volant.`,
         url: '/',
-        tag: 'bolao-test-push',
+        tag: 'volant-test-push',
       });
       if (result.sent === 0) {
         return jsonResponse(

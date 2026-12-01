@@ -22,6 +22,7 @@ import {
   computeErpDreAndAlerts,
   resolvePoolLifecycleStage,
 } from '../utils/erpEngine';
+import { VolantLogo } from './VolantLogo';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -496,27 +497,30 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
 
   return (
     <div className="px-4 py-4 space-y-4 text-[#0F172A]">
-      {/* TOP BAR DO ERP MASTER */}
-      <div className="bg-white border border-[#E2E8F0] rounded-[6px] p-4 space-y-3">
+      {/* TOP BAR DO VOLANT ERP MASTER */}
+      <div className="bg-white border border-[#DCE6E2] rounded-[14px] p-4 space-y-3 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#005CA9] block">
-              Backoffice Master ERP · Gestão Operacional &amp; Financeira
-            </span>
-            <h1 className="font-display font-extrabold text-base text-[#0F172A]">
-              Central de Controle — Bolão &amp; Loterias
-            </h1>
+          <div className="flex items-center gap-3">
+            <VolantLogo variant="dark" size="md" />
+            <div className="border-l border-[#DCE6E2] pl-3">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#059669] block">
+                Backoffice Master ERP · Operações &amp; Financeiro
+              </span>
+              <h1 className="font-display font-extrabold text-base text-[#071814]">
+                Central de Controle — Volant
+              </h1>
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-mono-tabular text-[#475569] border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 rounded-[4px]">
-              Asaas: <strong className="text-[#0F172A]">{settings.asaasEnvironment}</strong>
+            <span className="text-[11px] font-mono-tabular text-[#3B524B] border border-[#DCE6E2] bg-[#F4F7F6] px-2.5 py-1 rounded-[8px]">
+              Asaas: <strong className="text-[#071814]">{settings.asaasEnvironment}</strong>
             </span>
             <button
               type="button"
               disabled={loadingOverview}
               onClick={() => void loadErpOverview()}
-              className="h-8 px-3 rounded-[4px] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#CBD5E1] text-[#0F172A] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3 rounded-[8px] bg-[#F4F7F6] hover:bg-[#E7EFEA] border border-[#DCE6E2] text-[#071814] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingOverview ? 'animate-spin' : ''}`} />
               <span>Atualizar</span>
@@ -525,7 +529,7 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
         </div>
 
         {/* Workspace Navigation Rail */}
-        <div className="flex items-center gap-1 overflow-x-auto pb-0.5 border-t border-[#EDF2F7] pt-3">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 border-t border-[#E7EFEA] pt-3">
           {navItems.map((item) => {
             const active = workspace === item.id;
             return (
@@ -533,18 +537,18 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setWorkspace(item.id)}
-                className={`h-8 px-3 rounded-[4px] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer border ${
+                className={`h-8 px-3 rounded-[8px] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer border ${
                   active
-                    ? 'bg-[#005CA9] text-white border-[#005CA9]'
-                    : 'bg-white text-[#475569] border-[#E2E8F0] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                    ? 'bg-[#071814] text-white border-[#071814] shadow-xs'
+                    : 'bg-white text-[#3B524B] border-[#DCE6E2] hover:bg-[#F4F7F6] hover:text-[#071814]'
                 }`}
               >
                 {item.icon}
                 <span>{item.label}</span>
                 {item.badge !== undefined && item.badge > 0 && (
                   <span
-                    className={`font-mono-tabular text-[10px] px-1 rounded-[2px] ${
-                      active ? 'bg-white/20 text-white' : 'bg-[#F1F5F9] text-[#334155]'
+                    className={`font-mono-tabular text-[10px] px-1.5 rounded-[4px] ${
+                      active ? 'bg-emerald-400/25 text-emerald-100' : 'bg-[#ECFDF5] text-[#047857]'
                     }`}
                   >
                     {item.badge}

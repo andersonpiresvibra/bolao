@@ -23,6 +23,7 @@ import {
 } from '../utils/inputMasks';
 import { PixKeyInput } from './PixKeyInput';
 import { CountdownClock } from './CountdownClock';
+import volantPromoterBanner from '../assets/images/volant_promoter_banner_1796158785434.jpg';
 import {
   Plus,
   ChevronRight,
@@ -385,18 +386,33 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
         </div>
       ) : (
         <>
-          {/* Cabeçalho e Botão Principal de Criar Bolão */}
-          <div className="caixa-card p-4 space-y-3">
-            <div className="flex items-start justify-between gap-3">
+          {/* Volant Estúdio do Promotor — Cabeçalho com Arte 3D */}
+          <div className="relative overflow-hidden rounded-[18px] bg-[#071C16] p-4 space-y-3.5 ring-1 ring-inset ring-emerald-300/20 shadow-[0_14px_28px_-12px_rgba(7,24,20,0.55)]">
+            <img
+              src={volantPromoterBanner}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover object-right pointer-events-none"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-r from-[#051410]/94 via-[#071C16]/72 to-transparent pointer-events-none"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-emerald-200/45 to-transparent pointer-events-none"
+            />
+
+            <div className="relative z-10 flex items-start justify-between gap-3 pr-14">
               <div>
-                <span className="text-[10px] font-bold text-[#008B47] uppercase block">
-                  Promotor
+                <span className="text-[10px] font-bold tracking-[0.12em] text-amber-200 uppercase block">
+                  Volant Promotor
                 </span>
-                <h1 className="font-display font-bold text-base text-[#1E293B]">
+                <h1 className="font-display font-extrabold text-[18px] text-white mt-0.5 leading-tight">
                   Meus Bolões
                 </h1>
-                <p className="text-xs text-[#5F6C7B] mt-0.5">
-                  Crie bolões para sorteios regulares ou especiais.
+                <p className="text-[11.5px] text-emerald-100/80 mt-1 leading-snug">
+                  Lance bolões oficiais com simulador de cotas e Pix auditado.
                 </p>
               </div>
             </div>
@@ -415,10 +431,10 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
                 setEndDateTime('16:00');
                 setShowCreateModal(true);
               }}
-              className="w-full h-11 rounded-[4px] bg-[#008B47] hover:bg-[#00743B] text-white font-display font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
+              className="relative z-10 w-full h-11 rounded-[11px] bg-gradient-to-r from-[#10B981] to-[#059669] hover:from-[#059669] hover:to-[#047857] text-white font-display font-bold text-xs flex items-center justify-center gap-2 shadow-[0_8px_18px_-6px_rgba(16,185,129,0.6)] transition-all cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Criar Bolão</span>
+              <span>Criar Bolão no Volant</span>
             </button>
           </div>
 

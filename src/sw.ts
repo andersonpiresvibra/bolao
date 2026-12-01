@@ -71,9 +71,9 @@ self.addEventListener('push', (event: PushEvent) => {
     }
   }
 
-  const title = payload.title || 'Bolão & Loterias';
+  const title = payload.title || 'Volant';
   const body =
-    payload.body || 'Há uma nova atualização no seu bolão.';
+    payload.body || 'Há uma nova atualização no seu bolão no Volant.';
   const targetUrl =
     typeof payload.url === 'string' && payload.url.startsWith('/')
       ? payload.url
@@ -84,7 +84,7 @@ self.addEventListener('push', (event: PushEvent) => {
       body,
       icon: '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
-      tag: payload.tag || 'bolao-notification',
+      tag: payload.tag || 'volant-notification',
       data: { url: targetUrl },
     })
   );

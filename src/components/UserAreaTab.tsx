@@ -712,7 +712,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
   const handleShareGameWhatsApp = (game: EffectiveGame) => {
     const lotName = LOTTERY_CONFIGS[game.lotteryType].name;
     const numStr = game.numbers.map((n) => String(n).padStart(2, '0')).join(' - ');
-    const text = `🍀 *Jogo BV-Mega da Virada* · ${lotName}\nConcurso: ${game.contestNumber}\nDezenas: [ ${numStr} ]\nValor: ${formatCurrencyBRL(game.cost)}\nBoa sorte para nós!`;
+    const text = `🍀 *Volant* · ${lotName}\nConcurso: ${game.contestNumber}\nDezenas: [ ${numStr} ]\nValor: ${formatCurrencyBRL(game.cost)}\nBoa sorte para nós!`;
     const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
     try {
       const link = document.createElement('a');
@@ -6788,10 +6788,16 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
     <div className="px-4 py-4 space-y-4">
       {/* 2x2 GRID OF SERVICE CARDS (OPENS FULL-SCREEN SECTIONS) */}
       <section>
-        <div className="flex items-center justify-between mb-2.5">
-          <h3 className="text-xs font-bold text-[#333E48] tracking-tight">
-            PAINEL DO USUÁRIO
-          </h3>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <span className="w-1 h-4 rounded-full bg-gradient-to-b from-[#10B981] to-[#D4AF37]" />
+            <h3 className="font-display text-[11px] font-extrabold uppercase tracking-[0.1em] text-[#28423A]">
+              Painel Volant
+            </h3>
+          </div>
+          <span className="text-[10px] font-semibold text-[#5E776F]">
+            Acesso rápido
+          </span>
         </div>
 
         <div className="grid grid-cols-2 gap-3">

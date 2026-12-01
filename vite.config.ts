@@ -23,12 +23,12 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'BV-Mega da Virada — Bolões & Split Pix',
-          short_name: 'Bolão',
+          name: 'Volant — Bolões Inteligentes & Pix',
+          short_name: 'Volant',
           description:
-            'Gestão de bolões de loterias com Split de Pagamentos via Pix, conferência automática e notificações em tempo real.',
-          theme_color: '#005CA9',
-          background_color: '#F7F9FC',
+            'Volant: gestão de bolões de loterias com pagamentos Pix auditados, conferência automática de volantes e notificações em tempo real.',
+          theme_color: '#071814',
+          background_color: '#071814',
           display: 'standalone',
           orientation: 'portrait',
           start_url: '/',
@@ -56,7 +56,7 @@ export default defineConfig(() => {
           ],
         },
         injectManifest: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
         },
         devOptions: {
           enabled: true,

@@ -23,8 +23,8 @@ export const DigitalCouponModal: React.FC<DigitalCouponModalProps> = ({
   const handleDownloadReceipt = () => {
     const receiptText = [
       '====================================================',
-      '   COMPROVANTE OFICIAL DE COTA — BOLÃO CORPORATIVO  ',
-      '               BV-MEGA DA VIRADA & ASAAS            ',
+      '        VOLANT — COMPROVANTE OFICIAL DE COTA        ',
+      '          AUDITORIA DIGITAL & PIX (ASAAS)           ',
       '====================================================',
       `CÓDIGO CUPOM DIGITAL: ${purchase.couponHash}`,
       `STATUS DO PAGAMENTO : ${purchase.paymentStatus === 'CONFIRMED' ? 'CONFIRMADO (CONCILIADO PIX)' : 'AGUARDANDO PIX'}`,
@@ -48,7 +48,7 @@ export const DigitalCouponModal: React.FC<DigitalCouponModalProps> = ({
       '----------------------------------------------------',
       'AUDITORIA DE SPLIT AUTOMÁTICO (ASAAS PIX):',
       `- Repasse Líquido Bolão (${100 - purchase.platformFeePercent}%): ${formatCurrencyBRL(purchase.netPoolAmount)}`,
-      `- Taxa Administrativa Plataforma (${purchase.platformFeePercent}%): ${formatCurrencyBRL(purchase.platformFeeAmount)}`,
+      `- Taxa Administrativa Volant (${purchase.platformFeePercent}%): ${formatCurrencyBRL(purchase.platformFeeAmount)}`,
       `- ID Transação Asaas: ${purchase.asaasPaymentId}`,
       '----------------------------------------------------',
       `VOLANTES / JOGOS VINCULADOS (${games.length}):`,
@@ -59,14 +59,14 @@ export const DigitalCouponModal: React.FC<DigitalCouponModalProps> = ({
             .join(' - ')}] (${g.lotericaReceiptCode})`
       ),
       '====================================================',
-      'Documento auditável digitalmente na plataforma.',
+      'Documento auditável digitalmente na plataforma Volant.',
     ].join('\n');
 
     const blob = new Blob([receiptText], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Cupom-Bolao-${purchase.couponHash}.txt`;
+    link.download = `Volant-Cupom-${purchase.couponHash}.txt`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -75,7 +75,7 @@ export const DigitalCouponModal: React.FC<DigitalCouponModalProps> = ({
 
   const handleShareWhatsApp = () => {
     const text = encodeURIComponent(
-      `*COMPROVANTE DE COTA — BOLÃO CORPORATIVO*\n` +
+      `*VOLANT — COMPROVANTE DE COTA*\n` +
         `Grupo de Bolão: *${company.name}*\n` +
         `Bolão: *${pool.title}*\n` +
         `Participante: ${purchase.participantName}\n` +

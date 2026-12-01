@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { PixKeyInput } from './PixKeyInput';
+import { VolantLogo } from './VolantLogo';
+import volantLoginHero from '../assets/images/volant_login_hero_1796158784812.jpg';
 
 interface ParticipantLoginFormProps {
   companies: Company[];
@@ -294,34 +296,47 @@ export const ParticipantLoginForm: React.FC<ParticipantLoginFormProps> = ({
   const activeStepMeta = REGISTER_STEPS.find((s) => s.step === currentStep)!;
 
   return (
-    <div className="min-h-screen w-full bg-[#E6EEF6] flex justify-center">
-      <div className="w-full max-w-[430px] min-h-screen bg-[#F7F9FC] flex flex-col relative pb-8 shadow-lg">
-        {/* Gradient Header */}
-        <header className="caixa-header-gradient text-white px-4 pt-5 pb-6">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h1 className="font-display font-extrabold text-xl text-white tracking-wide">
-                BOLÃO & LOTERIAS
-              </h1>
-              <p className="text-xs text-white/85 mt-0.5">
-                Jogos pessoais, dezenas e bolões
-              </p>
-            </div>
+    <div className="min-h-screen w-full bg-[#E4ECE9] flex justify-center">
+      <div className="w-full max-w-[430px] min-h-screen bg-[#F4F7F6] flex flex-col relative pb-8 shadow-xl">
+        {/* Volant Signature 3D Hero Header */}
+        <header className="relative overflow-hidden bg-[#051410] text-white px-5 pt-6 pb-11">
+          <img
+            src={volantLoginHero}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover object-right opacity-95 pointer-events-none"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-r from-[#04120E]/92 via-[#061D16]/68 to-transparent pointer-events-none"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#04120E]/60 to-transparent pointer-events-none"
+          />
+
+          <div className="relative z-10 flex items-start justify-between gap-2">
+            <VolantLogo
+              variant="light"
+              size="lg"
+              showTagline
+              tagline="Bolões inteligentes, volantes e Pix auditado"
+            />
             <PWAInstallButton variant="darkHeader" />
           </div>
         </header>
 
         {/* Main Content Sheet */}
-        <main className="flex-1 px-4 pt-5 space-y-6">
+        <main className="flex-1 px-4 -mt-5 relative z-10 space-y-5">
           {invitedCompany && (
-            <div className="caixa-card p-3.5 bg-[#EBF4FC] border border-[#93C5FD] text-xs space-y-1">
-              <span className="text-[10px] font-bold text-[#005CA9] uppercase block">
-                Convite
+            <div className="caixa-card p-3.5 bg-[#ECFDF5] border border-[#A7F3D0] text-xs space-y-1">
+              <span className="text-[10px] font-bold text-[#047857] uppercase tracking-wider block">
+                Convite Volant
               </span>
-              <p className="font-bold text-[#1E293B]">
+              <p className="font-bold text-[#071814]">
                 Bolão: {invitedCompany.name}
               </p>
-              <p className="text-[11px] text-[#5F6C7B]">
+              <p className="text-[11px] text-[#3B524B]">
                 Entre ou cadastre-se para abrir este bolão.
               </p>
             </div>
@@ -329,28 +344,31 @@ export const ParticipantLoginForm: React.FC<ParticipantLoginFormProps> = ({
 
           {/* Independent Section for System Access (Login Form) */}
           <section className="space-y-2.5">
-            <form onSubmit={handleLoginSubmit} className="caixa-card p-4 space-y-3.5 text-xs">
-              <div className="pb-2 border-b border-[#EDF2F7]">
-                <h2 className="font-display font-bold text-sm text-[#333E48]">
-                  Acesso
+            <form onSubmit={handleLoginSubmit} className="caixa-card p-5 space-y-4 text-xs rounded-[18px]">
+              <div className="pb-2.5 border-b border-[#E7EFEA] flex items-center justify-between">
+                <h2 className="font-display font-bold text-[15px] text-[#071814]">
+                  Entrar na sua conta
                 </h2>
+                <span className="text-[10px] font-semibold text-[#059669]">
+                  Acesso seguro
+                </span>
               </div>
 
               {loginError && (
-                <div className="bg-red-50 border border-red-200 px-3 py-2 rounded-[4px] text-xs font-semibold text-red-800">
+                <div className="bg-red-50 border border-red-200 px-3 py-2 rounded-[10px] text-xs font-semibold text-red-800">
                   {loginError}
                 </div>
               )}
 
               {loginSuccess && (
-                <div className="bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-[4px] text-xs font-semibold text-emerald-900 flex items-center gap-1.5">
+                <div className="bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-[10px] text-xs font-semibold text-emerald-900 flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
                   <span>{loginSuccess}</span>
                 </div>
               )}
 
               <div>
-                <label className="block font-semibold text-[#333E48] mb-1">
+                <label className="block font-semibold text-[#1E352E] mb-1.5">
                   CPF, E-mail ou Usuário
                 </label>
                 <input
@@ -364,7 +382,7 @@ export const ParticipantLoginForm: React.FC<ParticipantLoginFormProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-[#333E48] mb-1">
+                <label className="block font-semibold text-[#1E352E] mb-1.5">
                   Senha
                 </label>
                 <input
@@ -380,18 +398,18 @@ export const ParticipantLoginForm: React.FC<ParticipantLoginFormProps> = ({
               <button
                 type="submit"
                 disabled={loadingLogin}
-                className="w-full min-h-[44px] bg-[#005CA9] hover:bg-[#004A87] text-white font-display font-bold text-xs rounded-[4px] flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+                className="w-full min-h-[44px] bg-gradient-to-r from-[#059669] to-[#047857] hover:from-[#047857] hover:to-[#065F46] text-white font-display font-bold text-[13px] rounded-[11px] flex items-center justify-center gap-2 transition-all shadow-[0_8px_18px_-6px_rgba(5,150,105,0.55)] cursor-pointer"
               >
-                <span>{loadingLogin ? 'Entrando...' : 'Entrar'}</span>
+                <span>{loadingLogin ? 'Entrando...' : 'Entrar no Volant'}</span>
               </button>
 
               <div className="grid grid-cols-2 gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={openRegisterModalFresh}
-                  className="min-h-[38px] bg-[#F7F9FC] hover:bg-[#EBF4FC] border border-[#E6EDF5] text-[#005CA9] font-display font-semibold text-xs rounded-[4px] transition-colors cursor-pointer"
+                  className="min-h-[40px] bg-[#ECFDF5] hover:bg-[#D1FAE5] border border-[#A7F3D0] text-[#047857] font-display font-bold text-xs rounded-[10px] transition-colors cursor-pointer"
                 >
-                  Cadastrar
+                  Criar conta
                 </button>
 
                 <button
@@ -405,9 +423,9 @@ export const ParticipantLoginForm: React.FC<ParticipantLoginFormProps> = ({
                     }
                     setShowRecoverModal(true);
                   }}
-                  className="min-h-[38px] bg-[#F7F9FC] hover:bg-[#EBF4FC] border border-[#E6EDF5] text-[#5F6C7B] hover:text-[#005CA9] font-display font-semibold text-xs rounded-[4px] transition-colors cursor-pointer"
+                  className="min-h-[40px] bg-[#F4F7F6] hover:bg-[#E7EFEA] border border-[#DCE6E2] text-[#3B524B] hover:text-[#071814] font-display font-semibold text-xs rounded-[10px] transition-colors cursor-pointer"
                 >
-                  Senha
+                  Esqueci a senha
                 </button>
               </div>
             </form>
@@ -456,12 +474,12 @@ export const ParticipantLoginForm: React.FC<ParticipantLoginFormProps> = ({
                             setCurrentStep(item.step);
                           }
                         }}
-                        className={`py-1.5 px-1 rounded-[4px] text-center transition-colors ${
+                        className={`py-1.5 px-1 rounded-[8px] text-center transition-colors ${
                           isActive
-                            ? 'bg-[#005CA9] text-white font-bold'
+                            ? 'bg-[#059669] text-white font-bold'
                             : isCompleted
-                            ? 'bg-[#EBF4FC] text-[#005CA9] font-semibold cursor-pointer'
-                            : 'bg-white text-[#5F6C7B] border border-[#E6EDF5]'
+                            ? 'bg-[#ECFDF5] text-[#047857] font-semibold cursor-pointer'
+                            : 'bg-white text-[#4B635C] border border-[#DCE6E2]'
                         }`}
                       >
                         <div className="text-[10px] leading-tight">
@@ -474,7 +492,7 @@ export const ParticipantLoginForm: React.FC<ParticipantLoginFormProps> = ({
 
                 {/* Step Banner Title */}
                 <div className="pt-1">
-                  <div className="flex items-center gap-1.5 text-xs font-display font-bold text-[#005CA9]">
+                  <div className="flex items-center gap-1.5 text-xs font-display font-bold text-[#047857]">
                     {currentStep === 1 && <User className="w-4 h-4 shrink-0" />}
                     {currentStep === 2 && <Phone className="w-4 h-4 shrink-0" />}
                     {currentStep === 3 && <Landmark className="w-4 h-4 shrink-0" />}
@@ -672,7 +690,7 @@ export const ParticipantLoginForm: React.FC<ParticipantLoginFormProps> = ({
                     <button
                       type="button"
                       onClick={handleNextStep}
-                      className="min-h-[42px] bg-[#005CA9] hover:bg-[#004A87] text-white font-display font-bold text-xs rounded-[4px] flex items-center justify-center gap-1"
+                      className="min-h-[42px] bg-[#059669] hover:bg-[#047857] text-white font-display font-bold text-xs rounded-[10px] flex items-center justify-center gap-1 cursor-pointer"
                     >
                       <span>Avançar</span>
                       <ChevronRight className="w-4 h-4" />
@@ -681,7 +699,7 @@ export const ParticipantLoginForm: React.FC<ParticipantLoginFormProps> = ({
                     <button
                       type="submit"
                       disabled={loadingRegister}
-                      className="min-h-[42px] bg-[#008B47] hover:bg-emerald-800 text-white font-display font-bold text-xs rounded-[4px] flex items-center justify-center gap-1.5"
+                      className="min-h-[42px] bg-[#059669] hover:bg-[#047857] text-white font-display font-bold text-xs rounded-[10px] flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <UserPlus className="w-4 h-4" />
                       <span>{loadingRegister ? 'Salvando...' : 'Concluir'}</span>
@@ -799,7 +817,7 @@ export const ParticipantLoginForm: React.FC<ParticipantLoginFormProps> = ({
                   <button
                     type="submit"
                     disabled={loadingRecover}
-                    className="min-h-[42px] bg-[#005CA9] hover:bg-[#004A87] text-white font-display font-bold text-xs rounded-[4px] flex items-center justify-center gap-1.5"
+                    className="min-h-[42px] bg-[#059669] hover:bg-[#047857] text-white font-display font-bold text-xs rounded-[10px] flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <KeyRound className="w-4 h-4" />
                     <span>{loadingRecover ? 'Salvando...' : 'Salvar'}</span>
