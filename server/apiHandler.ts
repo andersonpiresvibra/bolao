@@ -21,8 +21,24 @@ import {
   cacheLotteryResultSupabase,
   deletePoolOwnedSupabase,
   deleteOwnAccountSupabase,
+  confirmPoolActivationSupabase,
+  triggerOrganizerPayoutSupabase,
   type AuthenticatedActor,
 } from './supabaseRepo.ts';
+import {
+  recordAndProcessAsaasWebhookSupabase,
+  reprocessAsaasWebhookEventSupabase,
+  fetchErpOverviewSupabase,
+  reconcileAsaasExtractSupabase,
+  decidePayoutRequestSupabase,
+  transitionPoolLifecycleSupabase,
+  uploadPoolReceiptSupabase,
+  updatePromoterCommercialProfileSupabase,
+  provisionTier3AsaasSubaccountSupabase,
+  auditContestPoolsBatchSupabase,
+  dispatchPendingOutboxSupabase,
+  updateUserRoleSupabase,
+} from './erpService.ts';
 import {
   verifyAsaasConnection,
   verifyAsaasWebhookToken,
@@ -613,6 +629,60 @@ export async function handleApiRequest(request: Request): Promise<Response> {
     }
   }
 
+  // 3b. Pool consolidated organizer Pix payout (/api/pools/:poolId/payout)
+  const poolPayoutMatch = pathname.match(/^\/api\/pools\/([^/]+)\/payout$/);
+  if (method === 'POST' && poolPayoutMatch) {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    const poolId = safeDecodeParam(poolPayoutMatch[1]);
+    if (!poolId) return jsonResponse({ error: 'ID de bolão inválido.' }, 400);
+    try {
+      const result = await triggerOrganizerPayoutSupabase(poolId, auth.actor);
+      if (result.status === 202) {
+        return jsonResponse(
+          {
+            pendingApproval: true,
+            payoutRequestId: result.payoutRequestId,
+            pool: result.pool,
+            payoutAmount: result.payoutAmount,
+            message: result.message,
+            state: result.state,
+          },
+          202
+        );
+      }
+      if (result.status !== 200) {
+        return jsonResponse({ error: result.error }, result.status);
+      }
+      return jsonResponse({
+        pool: result.pool,
+        transferId: result.transferId,
+        payoutAmount: result.payoutAmount,
+        state: result.state,
+      });
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao disparar repasse Pix.' }, 500);
+    }
+  }
+
+  // 3c. Confirm DIRECT_PIX pool activation (/api/pools/:poolId/confirm-activation)
+  const poolActMatch = pathname.match(/^\/api\/pools\/([^/]+)\/confirm-activation$/);
+  if (method === 'POST' && poolActMatch) {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    const poolId = safeDecodeParam(poolActMatch[1]);
+    if (!poolId) return jsonResponse({ error: 'ID de bolão inválido.' }, 400);
+    try {
+      const result = await confirmPoolActivationSupabase(poolId, auth.actor);
+      if (result.status !== 200) {
+        return jsonResponse({ error: result.error }, result.status);
+      }
+      return jsonResponse({ pool: result.pool, state: result.state });
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao confirmar ativação.' }, 500);
+    }
+  }
+
   // 4. Register participant
   if (method === 'POST' && pathname === '/api/participants') {
     const auth = await requireAuth(request);
@@ -689,10 +759,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
     const { body, errorResponse } = await readJsonBody(request);
     if (errorResponse) return errorResponse;
     try {
-      const eventName = typeof body?.event === 'string' ? body.event : '';
-      const payment =
-        body?.payment && typeof body.payment === 'object' ? body.payment : undefined;
-      const outcome = await handleAsaasWebhookEventSupabase(eventName, payment);
+      const outcome = await recordAndProcessAsaasWebhookSupabase(body);
       return jsonResponse({ received: true, ...outcome }, 200);
     } catch (error: any) {
       return jsonResponse(
@@ -862,6 +929,201 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         { error: error?.message || 'Erro ao enviar Push de teste.' },
         500
       );
+    }
+  }
+
+  // 12. ERP Master Backoffice & Lifecycle Endpoints (/api/erp/*)
+  if (method === 'GET' && pathname === '/api/erp/overview') {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    if (auth.actor.role !== 'SUPER_ADMIN') {
+      return jsonResponse({ error: 'Acesso restrito ao Super Admin.' }, 403);
+    }
+    try {
+      const overview = await fetchErpOverviewSupabase(auth.actor);
+      return jsonResponse(overview);
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao carregar visão geral ERP.' }, 500);
+    }
+  }
+
+  if (method === 'POST' && pathname === '/api/erp/reconcile-asaas') {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    try {
+      const res = await reconcileAsaasExtractSupabase(auth.actor);
+      if (res.status !== 200) return jsonResponse({ error: res.error }, res.status);
+      return jsonResponse(res.result);
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao conciliar extrato Asaas.' }, 500);
+    }
+  }
+
+  const webhookReprocessMatch = pathname.match(/^\/api\/erp\/webhooks\/([^/]+)\/reprocess$/);
+  if (method === 'POST' && webhookReprocessMatch) {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    const eventId = safeDecodeParam(webhookReprocessMatch[1]);
+    if (!eventId) return jsonResponse({ error: 'ID de evento inválido.' }, 400);
+    try {
+      const res = await reprocessAsaasWebhookEventSupabase(eventId, auth.actor);
+      if (res.status !== 200) return jsonResponse({ error: res.error }, res.status);
+      return jsonResponse({ outcome: res.outcome, state: res.state, overview: res.overview });
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao reprocessar webhook.' }, 500);
+    }
+  }
+
+  const payoutDecideMatch = pathname.match(/^\/api\/erp\/payouts\/([^/]+)\/decide$/);
+  if (method === 'POST' && payoutDecideMatch) {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    const payoutId = safeDecodeParam(payoutDecideMatch[1]);
+    if (!payoutId) return jsonResponse({ error: 'ID de solicitação inválido.' }, 400);
+    const { body, errorResponse } = await readJsonBody(request);
+    if (errorResponse) return errorResponse;
+    const decision = body?.decision === 'REJECT' ? 'REJECT' : 'APPROVE';
+    try {
+      const res = await decidePayoutRequestSupabase(
+        payoutId,
+        decision,
+        body?.rejectionReason,
+        auth.actor
+      );
+      if (res.status !== 200) return jsonResponse({ error: res.error }, res.status);
+      return jsonResponse({
+        transferId: 'transferId' in res ? res.transferId : undefined,
+        state: res.state,
+        overview: res.overview,
+      });
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao decidir repasse.' }, 500);
+    }
+  }
+
+  const promoterPlanMatch = pathname.match(/^\/api\/erp\/promoters\/([^/]+)\/plan$/);
+  if (method === 'PUT' && promoterPlanMatch) {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    const companyId = safeDecodeParam(promoterPlanMatch[1]);
+    if (!companyId) return jsonResponse({ error: 'ID de promotor inválido.' }, 400);
+    const { body, errorResponse } = await readJsonBody(request);
+    if (errorResponse) return errorResponse;
+    try {
+      const res = await updatePromoterCommercialProfileSupabase(companyId, body, auth.actor);
+      if (res.status !== 200) return jsonResponse({ error: res.error }, res.status);
+      return jsonResponse({ state: res.state, overview: res.overview });
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao atualizar plano do promotor.' }, 500);
+    }
+  }
+
+  const promoterSubMatch = pathname.match(/^\/api\/erp\/promoters\/([^/]+)\/asaas-subaccount$/);
+  if (method === 'POST' && promoterSubMatch) {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    const companyId = safeDecodeParam(promoterSubMatch[1]);
+    if (!companyId) return jsonResponse({ error: 'ID de promotor inválido.' }, 400);
+    try {
+      const res = await provisionTier3AsaasSubaccountSupabase(companyId, auth.actor);
+      if (res.status !== 200) return jsonResponse({ error: res.error }, res.status);
+      return jsonResponse({
+        accountId: res.accountId,
+        walletId: res.walletId,
+        state: res.state,
+        overview: res.overview,
+      });
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao provisionar subconta Asaas.' }, 500);
+    }
+  }
+
+  const poolTransitionMatch = pathname.match(/^\/api\/erp\/pools\/([^/]+)\/transition$/);
+  if (method === 'POST' && poolTransitionMatch) {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    const poolId = safeDecodeParam(poolTransitionMatch[1]);
+    if (!poolId) return jsonResponse({ error: 'ID de bolão inválido.' }, 400);
+    const { body, errorResponse } = await readJsonBody(request);
+    if (errorResponse) return errorResponse;
+    try {
+      const res = await transitionPoolLifecycleSupabase(poolId, body?.targetStage, auth.actor);
+      if (res.status !== 200) return jsonResponse({ error: res.error }, res.status);
+      return jsonResponse({ pool: res.pool, state: res.state });
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao alterar estágio do bolão.' }, 500);
+    }
+  }
+
+  const poolReceiptMatch = pathname.match(/^\/api\/erp\/pools\/([^/]+)\/receipt$/);
+  if (method === 'POST' && poolReceiptMatch) {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    const poolId = safeDecodeParam(poolReceiptMatch[1]);
+    if (!poolId) return jsonResponse({ error: 'ID de bolão inválido.' }, 400);
+    const { body, errorResponse } = await readJsonBody(request);
+    if (errorResponse) return errorResponse;
+    try {
+      const res = await uploadPoolReceiptSupabase(poolId, body?.receiptDataUrl, auth.actor);
+      if (res.status !== 200) return jsonResponse({ error: res.error }, res.status);
+      return jsonResponse({
+        receiptImageUrl: res.receiptImageUrl,
+        pool: res.pool,
+        state: res.state,
+      });
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao enviar comprovante da lotérica.' }, 500);
+    }
+  }
+
+  if (method === 'POST' && pathname === '/api/erp/contests/audit-batch') {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    const { body, errorResponse } = await readJsonBody(request);
+    if (errorResponse) return errorResponse;
+    try {
+      const res = await auditContestPoolsBatchSupabase(body, auth.actor);
+      if (res.status !== 200) return jsonResponse({ error: res.error }, res.status);
+      return jsonResponse({
+        auditedCount: res.auditedCount,
+        state: res.state,
+        overview: res.overview,
+      });
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro na apuração em lote.' }, 500);
+    }
+  }
+
+  if (method === 'POST' && pathname === '/api/erp/outbox/dispatch') {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    try {
+      const res = await dispatchPendingOutboxSupabase(auth.actor);
+      if (res.status !== 200) return jsonResponse({ error: res.error }, res.status);
+      return jsonResponse({
+        sentCount: res.sentCount,
+        failedCount: res.failedCount,
+        overview: res.overview,
+      });
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao disparar fila de notificações.' }, 500);
+    }
+  }
+
+  const userRoleMatch = pathname.match(/^\/api\/erp\/users\/([^/]+)\/role$/);
+  if (method === 'PATCH' && userRoleMatch) {
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    const targetUserId = safeDecodeParam(userRoleMatch[1]);
+    if (!targetUserId) return jsonResponse({ error: 'ID de usuário inválido.' }, 400);
+    const { body, errorResponse } = await readJsonBody(request);
+    if (errorResponse) return errorResponse;
+    try {
+      const res = await updateUserRoleSupabase(targetUserId, body?.role, auth.actor);
+      if (res.status !== 200) return jsonResponse({ error: res.error }, res.status);
+      return jsonResponse({ state: res.state, overview: res.overview });
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao atualizar cargo RBAC.' }, 500);
     }
   }
 

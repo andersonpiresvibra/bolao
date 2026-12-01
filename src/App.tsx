@@ -8,6 +8,7 @@ import {
   LotteryGame,
   Company,
   Pool,
+  PoolLifecycleStage,
 } from './types';
 import { ParticipantLoginForm } from './components/ParticipantLoginForm';
 import { MobileHeader } from './components/MobileHeader';
@@ -52,6 +53,10 @@ const EMPTY_DATABASE_STATE: DatabaseState = {
   auditLogs: [],
   settings: {
     defaultPlatformFeePercent: 3.5,
+    asaasAppFeeFixed: 0.5,
+    asaasGatewayFeeFixed: 1.99,
+    directPoolActivationFee: 10.0,
+    payoutDualApprovalThreshold: 2000.0,
     platformAsaasWalletId: '',
     asaasEnvironment: 'SANDBOX',
     asaasWebhookActive: false,
@@ -292,7 +297,7 @@ export default function App() {
 
   const handleCreateCompany = async (
     payload: any
-  ): Promise<{ ok: boolean; error?: string }> => {
+  ): Promise<{ ok: boolean; error?: string; pool?: Pool }> => {
     const resp = await authFetch('/api/companies', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -304,9 +309,87 @@ export default function App() {
     }
     setDbState(data.state);
     setSelectedCompanyId(data.company.id);
-    setActiveTab('COMPANIES');
-    showToast(`Grupo de Bolão "${data.company.name}" criado com sucesso!`);
-    return { ok: true };
+    if (data.pool?.paymentMode === 'DIRECT_PIX' && data.pool?.activationStatus === 'PENDING') {
+      setActiveTab('POOL');
+      showToast(`Bolão "${data.company.name}" criado! Pague o Pix de ativação para liberar o modo Direto.`);
+    } else {
+      setActiveTab('COMPANIES');
+      showToast(`Grupo de Bolão "${data.company.name}" criado com sucesso!`);
+    }
+    return { ok: true, pool: data.pool };
+  };
+
+  const handleTriggerOrganizerPayout = async (poolId: string) => {
+    const resp = await authFetch(`/api/pools/${poolId}/payout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.status === 202 && data.pendingApproval) {
+      if (data.state) setDbState(data.state);
+      showToast(
+        data.message ||
+          'Repasse enviado para aprovação de alçada do Financeiro no ERP Admin.'
+      );
+      return;
+    }
+    if (!resp.ok) {
+      const errMsg = data.error || 'Não foi possível disparar o repasse Pix.';
+      showToast(errMsg);
+      throw new Error(errMsg);
+    }
+    if (data.state) setDbState(data.state);
+    showToast(`Repasse único enviado via Pix (ID: ${data.transferId})!`);
+  };
+
+  const handleConfirmPoolActivation = async (poolId: string) => {
+    const resp = await authFetch(`/api/pools/${poolId}/confirm-activation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const errMsg = data.error || 'Não foi possível confirmar a ativação.';
+      showToast(errMsg);
+      throw new Error(errMsg);
+    }
+    if (data.state) setDbState(data.state);
+    showToast('Ativação do bolão confirmada! Taxa ZERO liberada nas cotas.');
+  };
+
+  const handleTransitionPoolLifecycle = async (
+    poolId: string,
+    targetStage: PoolLifecycleStage
+  ) => {
+    const resp = await authFetch(`/api/erp/pools/${poolId}/transition`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetStage }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const errMsg = data.error || 'Não foi possível alterar o estágio do bolão.';
+      showToast(errMsg);
+      throw new Error(errMsg);
+    }
+    if (data.state) setDbState(data.state);
+    showToast('Estágio do bolão atualizado com sucesso!');
+  };
+
+  const handleUploadPoolReceipt = async (poolId: string, receiptDataUrl: string) => {
+    const resp = await authFetch(`/api/erp/pools/${poolId}/receipt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ receiptDataUrl }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const errMsg = data.error || 'Não foi possível salvar o comprovante da lotérica.';
+      showToast(errMsg);
+      throw new Error(errMsg);
+    }
+    if (data.state) setDbState(data.state);
+    showToast('Comprovante oficial da lotérica anexado e verificado!');
   };
 
   const handleCreatePixPurchase = async (payload: any): Promise<QuotaPurchase> => {
@@ -542,10 +625,14 @@ export default function App() {
       style={{ backgroundColor: 'var(--brand-outer-bg)' }}
       className="min-h-screen w-full flex justify-center transition-colors"
     >
-      {/* Strict Mobile Viewport Shell (430px max width) */}
+      {/* Responsive Shell: 430px Mobile App or 1120px Desktop Backoffice ERP when in ADMIN */}
       <div
         style={{ backgroundColor: 'var(--brand-canvas)' }}
-        className="w-full max-w-[430px] min-h-screen flex flex-col relative pb-16 shadow-lg transition-colors"
+        className={`w-full ${
+          activeTab === 'ADMIN' && userRole === 'SUPER_ADMIN'
+            ? 'max-w-[1120px]'
+            : 'max-w-[430px]'
+        } min-h-screen flex flex-col relative pb-16 shadow-lg transition-all`}
       >
         <MobileHeader
           currentUser={currentUser}
@@ -657,11 +744,16 @@ export default function App() {
                   pool={selectedPool}
                   participants={dbState.participants}
                   purchases={dbState.purchases}
+                  games={dbState.games}
+                  settings={dbState.settings}
                   userRole={userRole}
                   onCreatePixPurchase={handleCreatePixPurchase}
                   onConciliatePixNow={handleConciliatePixNow}
                   onRegisterParticipant={handleRegisterParticipant}
                   onUpdatePoolConfig={handleUpdatePoolConfig}
+                  onTriggerPayout={handleTriggerOrganizerPayout}
+                  onConfirmActivation={handleConfirmPoolActivation}
+                  onTransitionLifecycle={handleTransitionPoolLifecycle}
                   onOpenCoupon={(purchase) => setSelectedCouponPurchase(purchase)}
                 />
               )}
@@ -682,6 +774,8 @@ export default function App() {
                   onCreateSuggestion={handleCreateSuggestion}
                   onSuggestionAction={handleSuggestionAction}
                   onUpdateDrawnNumbers={handleUpdateDrawnNumbers}
+                  onUploadReceipt={handleUploadPoolReceipt}
+                  onTransitionLifecycle={handleTransitionPoolLifecycle}
                   onOpenStatsTab={() => setActiveTab('STATS')}
                   onOpenPrintTab={() => {
                     setActiveTab('PRINT');
@@ -746,17 +840,27 @@ export default function App() {
               }}
             />
           ) : activeTab === 'ADMIN' ? (
-            /* 3. CONFIGURAÇÃO DE SPLIT / ADMIN */
+            /* 3. BACKOFFICE MASTER ERP */
             <AdminDashboardTab
+              currentUser={currentUser}
+              authToken={authToken}
+              users={dbState.users || []}
               companies={dbState.companies}
               pools={dbState.pools}
               participants={dbState.participants}
               purchases={dbState.purchases}
+              games={dbState.games}
+              auditLogs={dbState.auditLogs}
               settings={dbState.settings}
               onUpdateSettings={handleUpdateSettings}
               onConciliatePixNow={handleConciliatePixNow}
+              onConfirmActivation={handleConfirmPoolActivation}
+              onTriggerPayout={handleTriggerOrganizerPayout}
+              onTransitionLifecycle={handleTransitionPoolLifecycle}
               onSelectCompanyPool={handleSelectCompany}
               onOpenCoupon={(purchase) => setSelectedCouponPurchase(purchase)}
+              onSyncState={(nextState) => setDbState(nextState)}
+              onNotify={showToast}
             />
           ) : (
             /* 4. PAINEL PROMOTOR (Criação e Gestão de Bolões) */
@@ -765,6 +869,7 @@ export default function App() {
               companies={dbState.companies}
               pools={dbState.pools}
               purchases={dbState.purchases}
+              settings={dbState.settings}
               selectedCompanyId={selectedCompany?.id || ''}
               onSelectCompany={handleSelectCompany}
               onCreateCompany={handleCreateCompany}
@@ -800,7 +905,11 @@ export default function App() {
 
         {/* Fixed Mobile Footer */}
         <footer
-          className={`print:hidden fixed bottom-0 w-full max-w-[430px] z-30 caixa-footer-shadow grid ${
+          className={`print:hidden fixed bottom-0 w-full ${
+            activeTab === 'ADMIN' && userRole === 'SUPER_ADMIN'
+              ? 'max-w-[1120px]'
+              : 'max-w-[430px]'
+          } z-30 caixa-footer-shadow grid ${
             isInsideBolaoSection ? 'grid-cols-5' : 'grid-cols-4'
           }`}
         >

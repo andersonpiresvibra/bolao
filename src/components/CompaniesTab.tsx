@@ -2,11 +2,18 @@ import React, { useState, useEffect } from 'react';
 import {
   Company,
   Pool,
+  PoolPaymentMode,
+  PlatformSettings,
   QuotaPurchase,
   LotteryType,
   SystemUser,
 } from '../types';
 import { LOTTERY_CONFIGS, formatCurrencyBRL } from '../utils/lotteryMath';
+import {
+  simulatePoolCreationBudget,
+  LIFECYCLE_LABELS,
+  resolvePoolLifecycleStage,
+} from '../utils/erpEngine';
 import {
   maskCpfInput,
   maskCurrencyBRL,
@@ -27,6 +34,8 @@ import {
   AlertCircle,
   Settings,
   Share2,
+  Calculator,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface CompaniesTabProps {
@@ -34,9 +43,10 @@ interface CompaniesTabProps {
   companies: Company[];
   pools: Pool[];
   purchases: QuotaPurchase[];
+  settings?: PlatformSettings;
   selectedCompanyId: string;
   onSelectCompany: (companyId: string) => void;
-  onCreateCompany: (payload: any) => Promise<{ ok: boolean; error?: string }>;
+  onCreateCompany: (payload: any) => Promise<{ ok: boolean; error?: string; pool?: Pool }>;
   onUpdatePoolConfig?: (poolId: string, payload: any) => Promise<void>;
   onPromoteToOrganizer?: () => Promise<void>;
   initialCreatePreset?: {
@@ -51,6 +61,7 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
   companies,
   pools,
   purchases,
+  settings,
   selectedCompanyId,
   onSelectCompany,
   onCreateCompany,
@@ -76,9 +87,15 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
   const [logoColor] = useState('#005CA9');
   const [logoUrl, setLogoUrl] = useState<string>('');
   const [poolTitle, setPoolTitle] = useState('');
+  const [paymentMode, setPaymentMode] = useState<PoolPaymentMode>('ASAAS_AUTO');
   const [organizerCpf, setOrganizerCpf] = useState(currentUser.cpf || '');
   const [organizerPixKey, setOrganizerPixKey] = useState(currentUser.pixKey || '');
   const [organizerAsaasWalletId, setOrganizerAsaasWalletId] = useState('');
+
+  const appFeeFixed = settings?.asaasAppFeeFixed ?? 0.5;
+  const gatewayFeeFixed = settings?.asaasGatewayFeeFixed ?? 1.99;
+  const totalAutoFee = Number((appFeeFixed + gatewayFeeFixed).toFixed(2));
+  const directActivationFee = settings?.directPoolActivationFee ?? 10.0;
 
   // Fase 2: Regras do Bolão (Regular ou Especial)
   const [contestMode, setContestMode] = useState<'REGULAR' | 'SPECIAL'>('REGULAR');
@@ -92,6 +109,29 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
   );
   const [endDateDate, setEndDateDate] = useState('2026-12-31');
   const [endDateTime, setEndDateTime] = useState('16:00');
+  // Simulador matemático e aceite fiduciário (Fase 1 ERP)
+  const [simGamesCount, setSimGamesCount] = useState<number>(5);
+  const [simDozensPerGame, setSimDozensPerGame] = useState<number>(
+    LOTTERY_CONFIGS.MEGA_SENA.minNumbers
+  );
+  const [simExpectedQuotas, setSimExpectedQuotas] = useState<number>(10);
+  const [fiduciaryAccepted, setFiduciaryAccepted] = useState<boolean>(false);
+
+  const selectedLotteryConfig = LOTTERY_CONFIGS[lotteryType];
+  const safeSimDozens = Math.max(
+    selectedLotteryConfig.minNumbers,
+    Math.min(selectedLotteryConfig.maxNumbers, simDozensPerGame)
+  );
+  const simResult = simulatePoolCreationBudget({
+    lotteryType,
+    plannedGamesCount: simGamesCount,
+    dozensPerGame: safeSimDozens,
+    plannedQuotasCount: simExpectedQuotas,
+    quotaValue: parseCurrencyBRL(quotaValueMasked) || 0,
+    appFeeFixed,
+    gatewayFeeFixed,
+    directActivationFee,
+  });
 
   // Filter ONLY bolões created/managed by the logged-in user
   const cleanUserCpf = (currentUser.cpf || '').replace(/\D/g, '');
@@ -230,6 +270,13 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
     e.preventDefault();
     setFormError(null);
 
+    if (!fiduciaryAccepted) {
+      setFormError(
+        'Confirme o termo de responsabilidade fiduciária antes de lançar o bolão.'
+      );
+      return;
+    }
+
     const resolvedName =
       name.trim() ||
       poolTitle.trim() ||
@@ -253,7 +300,9 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
         managerRole: 'Promotor',
         managerPixKey: organizerPixKey.trim() || currentUser.pixKey,
         managerCpf: organizerCpf.trim() || currentUser.cpf,
-        asaasWalletId: organizerAsaasWalletId.trim() || undefined,
+        asaasWalletId:
+          paymentMode === 'ASAAS_AUTO' ? organizerAsaasWalletId.trim() || undefined : undefined,
+        paymentMode,
         managerWhatsapp: currentUser.whatsapp,
         managerEmail: currentUser.email,
         poolTitle: poolTitle.trim() || resolvedName,
@@ -264,6 +313,7 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
         quotaValue: numericQuota,
         maxTargetAmount: numericTarget,
         endDate: buildCombinedEndDateIso(),
+        fiduciaryAccepted: true,
       });
 
       if (!result.ok) {
@@ -277,6 +327,7 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
       setPoolTitle('');
       setCnpj('');
       setLogoUrl('');
+      setFiduciaryAccepted(false);
       setQuotaValueMasked(numberToCurrencyMask(100));
       setMaxTargetMasked(numberToCurrencyMask(0));
     } finally {
@@ -481,6 +532,30 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
                       {pool && (
                         <div className="mt-3.5 pt-3 border-t border-[#EDF2F7] space-y-2 text-xs">
                           <div className="flex items-center justify-between">
+                            <span className="text-[#5F6C7B]">Estágio</span>
+                            <span className="font-bold text-[11px] text-[#0F172A]">
+                              {LIFECYCLE_LABELS[resolvePoolLifecycleStage(pool)]}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-[#5F6C7B]">Cobrança</span>
+                            <span
+                              className={`font-bold text-[11px] ${
+                                pool.paymentMode === 'DIRECT_PIX'
+                                  ? pool.activationStatus === 'PENDING'
+                                    ? 'text-amber-700'
+                                    : 'text-[#008B47]'
+                                  : 'text-[#005CA9]'
+                              }`}
+                            >
+                              {pool.paymentMode === 'DIRECT_PIX'
+                                ? pool.activationStatus === 'PENDING'
+                                  ? 'Pix Direto · Ativação Pendente'
+                                  : 'Pix Direto · Taxa Zero nas cotas'
+                                : 'Pix Automático (Asaas)'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
                             <span className="text-[#5F6C7B]">Cota</span>
                             <span className="font-mono-tabular font-bold text-[#333E48]">
                               {formatCurrencyBRL(pool.quotaValue)}
@@ -647,21 +722,75 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
                 </div>
               )}
 
-              <div className="space-y-1">
+              {/* Seletor das 2 Modalidades de Cobrança */}
+              <div className="space-y-1.5">
                 <label className="block font-semibold text-[#333E48]">
-                  Wallet ID Asaas <span className="font-normal text-[#5F6C7B]">(opcional · Split automático)</span>
+                  Modalidade de Cobrança *
                 </label>
-                <input
-                  type="text"
-                  value={organizerAsaasWalletId}
-                  onChange={(e) => setOrganizerAsaasWalletId(e.target.value)}
-                  placeholder="Ex: 7510814a-d18e-4cf2-91b5-..."
-                  className="caixa-input font-mono-tabular"
-                />
-                <p className="text-[10px] text-[#5F6C7B] leading-snug">
-                  Se você já possui conta Asaas, informe seu Wallet ID para repasse automático. Caso contrário, deixe em branco (o Pix cai na conta principal com controle de repasse).
-                </p>
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMode('ASAAS_AUTO')}
+                    className={`p-3 rounded-[4px] border text-left transition-colors cursor-pointer ${
+                      paymentMode === 'ASAAS_AUTO'
+                        ? 'bg-[#EBF4FC] border-[#005CA9] ring-1 ring-[#005CA9]'
+                        : 'bg-[#F7F9FC] border-[#D5E0EC] hover:bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display font-bold text-xs text-[#005CA9]">
+                        1. Pix Automático (Asaas)
+                      </span>
+                      <span className="text-[10px] font-bold text-[#008B47]">
+                        Grátis p/ criar
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-[#333E48] mt-1 leading-snug">
+                      Baixa automática via webhook · Cota vai 100% integral pro bolão · Comprador paga +{formatCurrencyBRL(totalAutoFee)} ({formatCurrencyBRL(appFeeFixed)} app + {formatCurrencyBRL(gatewayFeeFixed)} Pix) por pedido · Repasse consolidado em 1 Pix.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMode('DIRECT_PIX')}
+                    className={`p-3 rounded-[4px] border text-left transition-colors cursor-pointer ${
+                      paymentMode === 'DIRECT_PIX'
+                        ? 'bg-[#ECFDF5] border-[#008B47] ring-1 ring-[#008B47]'
+                        : 'bg-[#F7F9FC] border-[#D5E0EC] hover:bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display font-bold text-xs text-[#008B47]">
+                        2. Pix Direto Promotor (até 30 dias)
+                      </span>
+                      <span className="text-[10px] font-bold text-[#005CA9]">
+                        Taxa única {formatCurrencyBRL(directActivationFee)}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-[#333E48] mt-1 leading-snug">
+                      Taxa ZERO para quem compra cotas · Participantes transferem direto na sua Chave Pix e você confirma com 1 clique · Ideal para turmas e cotas pequenas.
+                    </p>
+                  </button>
+                </div>
               </div>
+
+              {paymentMode === 'ASAAS_AUTO' && (
+                <div className="space-y-1">
+                  <label className="block font-semibold text-[#333E48]">
+                    Wallet ID Asaas <span className="font-normal text-[#5F6C7B]">(opcional · Split instantâneo)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={organizerAsaasWalletId}
+                    onChange={(e) => setOrganizerAsaasWalletId(e.target.value)}
+                    placeholder="Ex: 7510814a-d18e-4cf2-91b5-..."
+                    className="caixa-input font-mono-tabular"
+                  />
+                  <p className="text-[10px] text-[#5F6C7B] leading-snug">
+                    Deixe vazio se não tiver conta Asaas: o caixa acumula aqui e você dispara o repasse único na sua Chave Pix ao fechar o bolão.
+                  </p>
+                </div>
+              )}
 
               <div className="space-y-2 pt-1">
                 <label className="block font-semibold text-[#333E48]">
@@ -815,7 +944,11 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
                   </label>
                   <select
                     value={lotteryType}
-                    onChange={(e) => setLotteryType(e.target.value as LotteryType)}
+                    onChange={(e) => {
+                      const nextLt = e.target.value as LotteryType;
+                      setLotteryType(nextLt);
+                      setSimDozensPerGame(LOTTERY_CONFIGS[nextLt].minNumbers);
+                    }}
                     className="caixa-input"
                   >
                     <option value="MEGA_SENA">
@@ -897,6 +1030,110 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
                 Teto em <strong>R$ 0,00</strong> deixa a captação livre até a data limite.
               </p>
 
+              {/* Simulador Matemático de Jogos, Cotas e Custo Real (Direto vs Automático) */}
+              {!editingPool && (
+                <div className="p-3 rounded-[4px] bg-[#F8FAFC] border border-[#D5E0EC] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display font-bold text-[11px] text-[#005CA9] flex items-center gap-1.5">
+                      <Calculator className="w-3.5 h-3.5" />
+                      <span>Simulador de Orçamento &amp; Taxas</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuotaValueMasked(numberToCurrencyMask(simResult.suggestedQuotaValue));
+                        setMaxTargetMasked(numberToCurrencyMask(simResult.totalGamesCost));
+                      }}
+                      className="text-[10px] font-bold text-[#008B47] hover:underline cursor-pointer"
+                    >
+                      Aplicar cota ({formatCurrencyBRL(simResult.suggestedQuotaValue)})
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <span className="block text-[10px] text-[#5F6C7B] mb-0.5">Qtd. Jogos</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={simGamesCount}
+                        onChange={(e) => setSimGamesCount(Math.max(1, Number(e.target.value) || 1))}
+                        className="caixa-input font-mono-tabular text-[11px] h-8 bg-white"
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-[#5F6C7B] mb-0.5">Dezenas/Jogo</span>
+                      <select
+                        value={safeSimDozens}
+                        onChange={(e) => setSimDozensPerGame(Number(e.target.value))}
+                        className="caixa-input font-mono-tabular text-[11px] h-8 bg-white"
+                      >
+                        {Object.keys(selectedLotteryConfig.priceTable).map((dz) => (
+                          <option key={dz} value={Number(dz)}>
+                            {dz} dez
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-[#5F6C7B] mb-0.5">Qtd. Cotas</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        value={simExpectedQuotas}
+                        onChange={(e) => setSimExpectedQuotas(Math.max(1, Number(e.target.value) || 1))}
+                        className="caixa-input font-mono-tabular text-[11px] h-8 bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-[#E2E8F0] space-y-1 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#5F6C7B]">
+                        Custo oficial ({simGamesCount}x {safeSimDozens} dez)
+                      </span>
+                      <span className="font-mono-tabular font-bold text-[#0F172A]">
+                        {formatCurrencyBRL(simResult.totalGamesCost)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#5F6C7B]">Custo total taxas · Automático (Asaas)</span>
+                      <span className="font-mono-tabular font-semibold text-[#005CA9]">
+                        {formatCurrencyBRL(simResult.asaasAutoTotalEcosystemCost)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#5F6C7B]">Custo total taxas · Pix Direto (30d)</span>
+                      <span className="font-mono-tabular font-semibold text-[#008B47]">
+                        {formatCurrencyBRL(simResult.directPixTotalEcosystemCost)}
+                      </span>
+                    </div>
+                    {simResult.cheaperOptionForGroup !== paymentMode && (
+                      <div className="pt-1 flex items-center justify-between gap-2 text-[10px] text-[#047857]">
+                        <span>
+                          Mais econômico p/ {simExpectedQuotas} cotas:{' '}
+                          <strong>
+                            {simResult.cheaperOptionForGroup === 'DIRECT_PIX'
+                              ? 'Pix Direto'
+                              : 'Pix Automático'}
+                          </strong>{' '}
+                          (economiza {formatCurrencyBRL(simResult.savingsWithCheaperOption)})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPaymentMode(simResult.cheaperOptionForGroup)}
+                          className="font-bold underline shrink-0 cursor-pointer"
+                        >
+                          Trocar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-1">
                 <label className="block font-semibold text-[#333E48]">
                   Prazo
@@ -926,6 +1163,27 @@ export const CompaniesTab: React.FC<CompaniesTabProps> = ({
                   </div>
                 </div>
               </div>
+
+              {!editingPool && (
+                <label className="flex items-start gap-2.5 p-2.5 rounded-[4px] bg-[#F8FAFC] border border-[#CBD5E1] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={fiduciaryAccepted}
+                    onChange={(e) => {
+                      setFiduciaryAccepted(e.target.checked);
+                      if (e.target.checked) setFormError(null);
+                    }}
+                    className="mt-0.5 w-4 h-4 accent-[#008B47] shrink-0"
+                  />
+                  <span className="text-[11px] text-[#334155] leading-snug">
+                    <strong className="text-[#0F172A] inline-flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#008B47]" />
+                      Compromisso Fiduciário:
+                    </strong>{' '}
+                    Assumo o registro oficial dos volantes na lotérica antes do sorteio e o envio da foto do comprovante para auditoria dos participantes.
+                  </span>
+                </label>
+              )}
 
               <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-[#EDF2F7]">
                 {editingPool ? (

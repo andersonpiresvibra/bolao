@@ -222,9 +222,9 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
                     <div className="flex items-center gap-2.5 min-w-0">
                       <ShieldCheck className="w-4 h-4 text-[#334155] shrink-0" />
                       <div>
-                        <span className="block font-bold">Split</span>
+                        <span className="block font-bold">ERP Admin</span>
                         <span className="block text-[10px] text-[#64748B] font-normal">
-                          Taxas
+                          Gestão Master
                         </span>
                       </div>
                     </div>

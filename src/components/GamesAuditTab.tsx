@@ -8,7 +8,12 @@ import {
   UserRole,
   SystemUser,
   PlayerSuggestion,
+  PoolLifecycleStage,
 } from '../types';
+import {
+  LIFECYCLE_LABELS,
+  resolvePoolLifecycleStage,
+} from '../utils/erpEngine';
 import {
   LOTTERY_CONFIGS,
   formatCurrencyBRL,
@@ -33,6 +38,9 @@ import {
   ChevronDown,
   RotateCcw,
   X,
+  Upload,
+  ShieldCheck,
+  Image as ImageIcon,
 } from 'lucide-react';
 
 interface GamesAuditTabProps {
@@ -66,6 +74,8 @@ interface GamesAuditTabProps {
   ) => Promise<void>;
   onOpenStatsTab?: () => void;
   onOpenPrintTab?: () => void;
+  onUploadReceipt?: (poolId: string, receiptDataUrl: string) => Promise<void>;
+  onTransitionLifecycle?: (poolId: string, targetStage: PoolLifecycleStage) => Promise<void>;
 }
 
 export const GamesAuditTab: React.FC<GamesAuditTabProps> = ({
@@ -81,6 +91,8 @@ export const GamesAuditTab: React.FC<GamesAuditTabProps> = ({
   onSuggestionAction,
   onOpenStatsTab,
   onOpenPrintTab,
+  onUploadReceipt,
+  onTransitionLifecycle,
 }) => {
   const lotteryConfig = LOTTERY_CONFIGS[pool.lotteryType];
   const volanteRef = useRef<HTMLDivElement | null>(null);
@@ -142,10 +154,46 @@ export const GamesAuditTab: React.FC<GamesAuditTabProps> = ({
     null
   );
   const [submittingGame, setSubmittingGame] = useState(false);
+  const [uploadingReceipt, setUploadingReceipt] = useState(false);
+  const [lockingPool, setLockingPool] = useState(false);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
   const [recentWindow, setRecentWindow] = useState<3 | 5>(3);
   const [poolLotteryStats, setPoolLotteryStats] = useState<LotteryStatsResponse>(() =>
     getDefaultLotteryStats(pool.lotteryType)
   );
+
+  const currentStage = resolvePoolLifecycleStage(pool, poolGames.length);
+
+  const handleReceiptFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !onUploadReceipt) return;
+    const allowed = ['image/png', 'image/jpeg', 'image/webp'];
+    if (!allowed.includes(file.type)) {
+      setReceiptError('Envie uma foto válida (PNG, JPG ou WEBP).');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      setReceiptError('A foto do comprovante deve ter no máximo 4 MB.');
+      e.target.value = '';
+      return;
+    }
+    setReceiptError(null);
+    const reader = new FileReader();
+    reader.onloadend = async () => {
+      if (typeof reader.result !== 'string') return;
+      setUploadingReceipt(true);
+      try {
+        await onUploadReceipt(pool.id, reader.result);
+      } catch (err: any) {
+        setReceiptError(err?.message || 'Falha ao enviar comprovante.');
+      } finally {
+        setUploadingReceipt(false);
+        e.target.value = '';
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   useEffect(() => {
     let active = true;
@@ -337,7 +385,7 @@ export const GamesAuditTab: React.FC<GamesAuditTabProps> = ({
         </div>
 
         {/* Botão Imprimir (Só fica ativo se houver jogo travado / definido para aposta) */}
-        <div className="pt-1">
+        <div className="pt-1 space-y-2">
           <button
             type="button"
             disabled={poolGames.length === 0}
@@ -361,6 +409,107 @@ export const GamesAuditTab: React.FC<GamesAuditTabProps> = ({
                 : 'Imprimir (Aguardando jogo travado)'}
             </span>
           </button>
+
+          {/* Comprovante Oficial da Lotérica + Trava de Auditoria */}
+          <div className="pt-2.5 border-t border-[#EDF2F7] space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-[#1E293B] inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#008B47]" />
+                <span>Comprovante da Lotérica</span>
+              </span>
+              <span className="text-[10px] font-bold text-[#005CA9]">
+                {LIFECYCLE_LABELS[currentStage]}
+              </span>
+            </div>
+
+            {pool.receiptImageUrl ? (
+              <div className="flex items-center gap-2.5 p-2 rounded-[4px] bg-[#F0FDF4] border border-[#BBF7D0]">
+                <img
+                  src={pool.receiptImageUrl}
+                  alt="Comprovante oficial da lotérica"
+                  className="w-12 h-12 object-cover rounded-[4px] border border-[#BBF7D0] bg-white shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <span className="block text-[11px] font-bold text-[#008B47]">
+                    Recibo Oficial Anexado
+                  </span>
+                  <span className="block text-[10px] text-[#334155]">
+                    {pool.receiptVerifiedAt
+                      ? `Enviado em ${new Date(pool.receiptVerifiedAt).toLocaleDateString('pt-BR')}`
+                      : 'Disponível para auditoria dos cotistas'}
+                  </span>
+                </div>
+                <a
+                  href={pool.receiptImageUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-8 px-2.5 rounded-[4px] bg-white border border-[#BBF7D0] text-[#008B47] font-bold text-[11px] flex items-center gap-1 shrink-0"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>Abrir</span>
+                </a>
+              </div>
+            ) : (
+              <p className="text-[11px] text-[#5F6C7B] leading-snug">
+                {totalGamesCost > totalNetPoolBudget && totalNetPoolBudget > 0
+                  ? `Atenção: jogos somam ${formatCurrencyBRL(totalGamesCost)} acima do caixa líquido (${formatCurrencyBRL(totalNetPoolBudget)}).`
+                  : 'Após registrar os volantes na lotérica, anexe a foto do recibo oficial para transparência total do grupo.'}
+              </p>
+            )}
+
+            {receiptError && (
+              <p className="text-[11px] font-semibold text-red-700">{receiptError}</p>
+            )}
+
+            {isOrganizer && (
+              <div className="grid grid-cols-1 gap-2">
+                {onUploadReceipt && (
+                  <label className="w-full h-9 px-3 rounded-[4px] bg-[#F8FAFC] hover:bg-[#EBF4FC] border border-[#CBD5E1] text-[#005CA9] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {uploadingReceipt
+                        ? 'Enviando foto...'
+                        : pool.receiptImageUrl
+                          ? 'Substituir Foto do Comprovante'
+                          : 'Anexar Foto do Comprovante Oficial'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={uploadingReceipt}
+                      onChange={handleReceiptFileChange}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+
+                {onTransitionLifecycle &&
+                  poolGames.length > 0 &&
+                  (currentStage === 'OPEN' || currentStage === 'COLLECTION_CLOSED') && (
+                    <button
+                      type="button"
+                      disabled={lockingPool}
+                      onClick={async () => {
+                        setLockingPool(true);
+                        try {
+                          await onTransitionLifecycle(pool.id, 'BETS_REGISTERED');
+                        } finally {
+                          setLockingPool(false);
+                        }
+                      }}
+                      className="w-full h-9 px-3 rounded-[4px] bg-[#008B47] hover:bg-[#00743B] disabled:opacity-50 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>
+                        {lockingPool
+                          ? 'Publicando volantes...'
+                          : 'Publicar Volantes & Travar p/ Sorteio'}
+                      </span>
+                    </button>
+                  )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

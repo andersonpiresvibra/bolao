@@ -6,11 +6,22 @@ import {
   getAsaasEnvironment,
   ensureAsaasCustomer,
   createAsaasPixPayment,
+  createAsaasPixTransfer,
 } from './asaasClient.ts';
 import { sendPushToUser } from './pushService.ts';
 import { getEnv } from './runtimeEnv.ts';
+import {
+  recordPurchaseLedgerSafe,
+  recordActivationLedgerSafe,
+  recordPayoutLedgerSafe,
+  enqueueNotificationOutboxSafe,
+  logAdminActionSafe,
+} from './erpService.ts';
+import { resolvePoolLifecycleStage } from '../src/utils/erpEngine.ts';
 import type {
+  AsaasKycStatus,
   AuditLog,
+  CommercialPlan,
   Company,
   DatabaseState,
   EffectiveGame,
@@ -21,6 +32,9 @@ import type {
   PlatformSettings,
   PlayerSuggestion,
   Pool,
+  PoolLifecycleStage,
+  PoolPaymentMode,
+  PromoterTier,
   QuotaPurchase,
   SystemUser,
 } from '../src/types.ts';
@@ -129,7 +143,7 @@ export async function verifyAuthTokenSupabase(
   };
 }
 
-async function isPoolOrganizerOrAdmin(
+export async function isPoolOrganizerOrAdmin(
   poolId: string,
   actor: AuthenticatedActor
 ): Promise<boolean> {
@@ -293,6 +307,10 @@ export async function fetchFullDatabaseState(
     const sRow = settingsRes.data;
     const settings: PlatformSettings = {
       defaultPlatformFeePercent: Number(sRow?.default_platform_fee_percent ?? 3.5),
+      asaasAppFeeFixed: Number(sRow?.asaas_app_fee_fixed ?? 0.5),
+      asaasGatewayFeeFixed: Number(sRow?.asaas_gateway_fee_fixed ?? 1.99),
+      directPoolActivationFee: Number(sRow?.direct_pool_activation_fee ?? 10.0),
+      payoutDualApprovalThreshold: Number(sRow?.payout_dual_approval_threshold ?? 2000.0),
       platformAsaasWalletId: '',
       asaasEnvironment: isAsaasConfigured()
         ? getAsaasEnvironment()
@@ -426,6 +444,10 @@ export async function fetchFullDatabaseState(
   const sRow = settingsRes.data;
   const settings: PlatformSettings = {
     defaultPlatformFeePercent: Number(sRow?.default_platform_fee_percent ?? 3.5),
+    asaasAppFeeFixed: Number(sRow?.asaas_app_fee_fixed ?? 0.5),
+    asaasGatewayFeeFixed: Number(sRow?.asaas_gateway_fee_fixed ?? 1.99),
+    directPoolActivationFee: Number(sRow?.direct_pool_activation_fee ?? 10.0),
+    payoutDualApprovalThreshold: Number(sRow?.payout_dual_approval_threshold ?? 2000.0),
     platformAsaasWalletId: isSuperAdmin
       ? getEnv('ASAAS_PLATFORM_WALLET_ID') || sRow?.platform_asaas_wallet_id || ''
       : '',
@@ -504,6 +526,19 @@ export async function fetchFullDatabaseState(
       managerEmail: canSeeManagerPii ? c.manager_email || '' : '',
       managerWhatsapp: canSeeManagerPii ? c.manager_whatsapp || '' : '',
       asaasWalletId: canSeeManagerPii ? c.asaas_wallet_id || '' : '',
+      asaasAccountId: canSeeManagerPii ? c.asaas_account_id || undefined : undefined,
+      asaasKycStatus: (c.asaas_kyc_status as AsaasKycStatus) || 'NONE',
+      promoterTier: (c.promoter_tier as PromoterTier) || 'TIER_1_NEW',
+      commercialPlan: (c.commercial_plan as CommercialPlan) || 'STANDARD',
+      poolCreditsRemaining: Number(c.pool_credits_remaining ?? 0),
+      customAppFeeFixed:
+        c.custom_app_fee_fixed !== null && c.custom_app_fee_fixed !== undefined
+          ? Number(c.custom_app_fee_fixed)
+          : null,
+      customActivationFee:
+        c.custom_activation_fee !== null && c.custom_activation_fee !== undefined
+          ? Number(c.custom_activation_fee)
+          : null,
       cityState: c.city_state || '',
       createdAt: c.created_at,
     };
@@ -545,6 +580,11 @@ export async function fetchFullDatabaseState(
     };
   });
 
+  const gamesCountByPoolId = new Map<string, number>();
+  for (const g of gamesRes.data || []) {
+    gamesCountByPoolId.set(g.pool_id, (gamesCountByPoolId.get(g.pool_id) || 0) + 1);
+  }
+
   const ownedPoolIds = new Set<string>();
   const pools: Pool[] = (poolsRes.data || []).map((p: any) => {
     if (p.creator_user_id === viewer.id || (p.company_id && ownedCompanyIds.has(p.company_id))) {
@@ -557,6 +597,24 @@ export async function fetchFullDatabaseState(
         comp.logoUrl = branding.logo_url;
       }
     }
+    const resolvedPaymentMode: PoolPaymentMode =
+      p.payment_mode === 'DIRECT_PIX' ? 'DIRECT_PIX' : 'ASAAS_AUTO';
+    const resolvedActivationStatus = (p.activation_status as Pool['activationStatus']) || 'PAID';
+    const resolvedPayoutStatus =
+      (p.organizer_payout_status as Pool['organizerPayoutStatus']) || 'PENDING';
+    const drawnArr = (p.drawn_numbers || []).map(Number);
+    const computedLifecycle: PoolLifecycleStage = resolvePoolLifecycleStage(
+      {
+        lifecycleStage: (p.lifecycle_stage as PoolLifecycleStage) || undefined,
+        status: p.status as Pool['status'],
+        paymentMode: resolvedPaymentMode,
+        activationStatus: resolvedActivationStatus,
+        drawnNumbers: drawnArr,
+        officialReceiptCode: p.official_receipt_code || '',
+        organizerPayoutStatus: resolvedPayoutStatus,
+      },
+      gamesCountByPoolId.get(p.id) || 0
+    );
     return {
       id: p.id,
       companyId: p.company_id || '',
@@ -569,11 +627,39 @@ export async function fetchFullDatabaseState(
       maxTargetAmount: Number(p.max_target_amount || 0),
       maxQuotas: Number(p.max_quotas || 9999),
       platformFeePercent: Number(p.platform_fee_percent ?? settings.defaultPlatformFeePercent),
+      paymentMode: resolvedPaymentMode,
+      activationFeeAmount: Number(p.activation_fee_amount ?? 0),
+      activationStatus: resolvedActivationStatus,
+      activationAsaasPaymentId:
+        isSuperAdmin || ownedPoolIds.has(p.id) ? p.activation_asaas_payment_id || undefined : undefined,
+      activationPixPayload:
+        isSuperAdmin || ownedPoolIds.has(p.id) ? p.activation_pix_payload || undefined : undefined,
+      organizerPayoutStatus: resolvedPayoutStatus,
+      organizerPayoutTransferId:
+        isSuperAdmin || ownedPoolIds.has(p.id) ? p.organizer_payout_transfer_id || undefined : undefined,
+      organizerPayoutAmount: Number(p.organizer_payout_amount ?? 0),
+      organizerPayoutAt: p.organizer_payout_at || undefined,
+      lifecycleStage: computedLifecycle,
+      receiptImageUrl: p.receipt_image_url || undefined,
+      receiptVerifiedAt: p.receipt_verified_at || undefined,
+      fiduciaryAcceptedAt: p.fiduciary_accepted_at || undefined,
+      snapshotAppFeeFixed:
+        p.snapshot_app_fee_fixed !== null && p.snapshot_app_fee_fixed !== undefined
+          ? Number(p.snapshot_app_fee_fixed)
+          : undefined,
+      snapshotGatewayFeeFixed:
+        p.snapshot_gateway_fee_fixed !== null && p.snapshot_gateway_fee_fixed !== undefined
+          ? Number(p.snapshot_gateway_fee_fixed)
+          : undefined,
+      snapshotActivationFee:
+        p.snapshot_activation_fee !== null && p.snapshot_activation_fee !== undefined
+          ? Number(p.snapshot_activation_fee)
+          : undefined,
       startDate: p.start_date,
       endDate: p.end_date,
       status: p.status as Pool['status'],
       officialReceiptCode: p.official_receipt_code || '',
-      drawnNumbers: (p.drawn_numbers || []).map(Number),
+      drawnNumbers: drawnArr,
       prizeTotalAmount: Number(p.prize_total_amount || 0),
       createdAt: p.created_at,
     };
@@ -623,6 +709,7 @@ export async function fetchFullDatabaseState(
       totalAmount: Number(q.total_amount),
       platformFeePercent: Number(q.platform_fee_percent),
       platformFeeAmount: Number(q.platform_fee_amount),
+      gatewayFeeAmount: Number(q.gateway_fee_amount ?? 0),
       netPoolAmount: Number(q.net_pool_amount),
       organizerWalletId: canSeePii ? q.organizer_wallet_id || '' : '',
       asaasPaymentId: canSeePii ? q.asaas_payment_id || '' : '',
@@ -645,6 +732,7 @@ export async function fetchFullDatabaseState(
     equivalentSimpleBets: Number(g.equivalent_simple_bets || 1),
     cost: Number(g.cost || 0),
     lotericaReceiptCode: g.loterica_receipt_code,
+    receiptImageUrl: g.receipt_image_url || undefined,
     registeredAt: g.registered_at,
     authorId: g.author_user_id || undefined,
     authorName: g.author_name,
@@ -1220,9 +1308,121 @@ export async function createCompanyAndPoolSupabase(
 
   const { data: settingsRow } = await sb
     .from('platform_settings')
-    .select('default_platform_fee_percent')
+    .select('*')
     .eq('id', true)
     .maybeSingle();
+
+  const resolvedPaymentMode: PoolPaymentMode =
+    body.paymentMode === 'DIRECT_PIX' ? 'DIRECT_PIX' : 'ASAAS_AUTO';
+
+  // Check if organizer already has an active VIP/Pro commercial plan or prepaid pool credits
+  let existingProPlan: CommercialPlan = 'STANDARD';
+  let creditSourceCompanyId: string | null = null;
+  let customActivationFeeOverride: number | null = null;
+  let customAppFeeOverride: number | null = null;
+  try {
+    const { data: ownerCompanies } = await sb
+      .from('companies')
+      .select('id, commercial_plan, pool_credits_remaining, custom_activation_fee, custom_app_fee_fixed')
+      .eq('owner_user_id', creatorProfile.id);
+    for (const oc of ownerCompanies || []) {
+      if (oc.id === compRow.id) continue;
+      if (oc.commercial_plan === 'VIP_WAIVED' || oc.commercial_plan === 'PROMOTER_PRO_MONTHLY') {
+        existingProPlan = oc.commercial_plan as CommercialPlan;
+      }
+      if (Number(oc.pool_credits_remaining || 0) > 0 && !creditSourceCompanyId) {
+        creditSourceCompanyId = oc.id;
+      }
+      if (oc.custom_activation_fee !== null && oc.custom_activation_fee !== undefined) {
+        customActivationFeeOverride = Number(oc.custom_activation_fee);
+      }
+      if (oc.custom_app_fee_fixed !== null && oc.custom_app_fee_fixed !== undefined) {
+        customAppFeeOverride = Number(oc.custom_app_fee_fixed);
+      }
+    }
+  } catch {
+    // Columns may not exist before ERP v2 SQL migration
+  }
+
+  const baseActivationFee =
+    customActivationFeeOverride !== null
+      ? Math.max(0, customActivationFeeOverride)
+      : Math.max(0, Number(settingsRow?.direct_pool_activation_fee ?? 10.0));
+
+  const isActivationWaived =
+    resolvedPaymentMode === 'DIRECT_PIX' &&
+    (existingProPlan === 'VIP_WAIVED' ||
+      existingProPlan === 'PROMOTER_PRO_MONTHLY' ||
+      Boolean(creditSourceCompanyId));
+
+  const activationFeeAmount =
+    resolvedPaymentMode === 'DIRECT_PIX'
+      ? isActivationWaived
+        ? 0
+        : baseActivationFee
+      : 0;
+  let activationStatus: 'PENDING' | 'PAID' | 'WAIVED' =
+    resolvedPaymentMode === 'DIRECT_PIX'
+      ? isActivationWaived
+        ? 'WAIVED'
+        : activationFeeAmount > 0
+          ? 'PENDING'
+          : 'PAID'
+      : 'PAID';
+  let activationAsaasPaymentId: string | null = null;
+  let activationPixPayload: string | null = null;
+
+  if (isActivationWaived && creditSourceCompanyId && existingProPlan === 'STANDARD') {
+    try {
+      const { data: srcComp } = await sb
+        .from('companies')
+        .select('pool_credits_remaining')
+        .eq('id', creditSourceCompanyId)
+        .maybeSingle();
+      const rem = Math.max(0, Number(srcComp?.pool_credits_remaining || 0) - 1);
+      await sb
+        .from('companies')
+        .update({ pool_credits_remaining: rem })
+        .eq('id', creditSourceCompanyId);
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  if (resolvedPaymentMode === 'DIRECT_PIX' && activationFeeAmount > 0) {
+    activationAsaasPaymentId = `pay_asaas_act_${Math.floor(100000000 + Math.random() * 900000000)}`;
+    activationPixPayload = `00020126580014BR.GOV.BCB.PIX0136asaas-ativacao-${initials.toLowerCase()}-${activationAsaasPaymentId}520400005303986540${String(activationFeeAmount.toFixed(2)).length}${activationFeeAmount.toFixed(2)}5802BR5920BOLAO ATIVACAO 30D6009SAO PAULO62070503***6304${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+    if (isAsaasConfigured()) {
+      try {
+        const customerId = await ensureAsaasCustomer({
+          name: resolvedManagerName,
+          cpfCnpj: resolvedManagerCpfRaw,
+          email: String(managerEmail || creatorProfile.email || '').trim() || undefined,
+          mobilePhone: String(managerWhatsapp || creatorProfile.whatsapp || '').trim() || undefined,
+        });
+        if (customerId) {
+          const liveAct = await createAsaasPixPayment({
+            customerId,
+            value: activationFeeAmount,
+            dueDate: new Date().toISOString().slice(0, 10),
+            description: `Taxa única de ativação (30 dias) — ${resolvedName}`,
+            externalReference: `pool_activation_${compRow.id}`,
+            netPoolAmount: 0,
+            feePercent: 100,
+          });
+          if (liveAct?.paymentId) {
+            activationAsaasPaymentId = liveAct.paymentId;
+            if (liveAct.pixQrCodePayload) {
+              activationPixPayload = liveAct.pixQrCodePayload;
+            }
+          }
+        }
+      } catch {
+        // Keep graceful local activation Pix payload if Asaas Sandbox rejects test CPF
+      }
+    }
+  }
 
   const parsedQuota = Math.max(1, Number(quotaValue) || 100);
   const rawMaxTarget = maxTargetAmount !== undefined ? Number(maxTargetAmount) : 0;
@@ -1234,32 +1434,71 @@ export async function createCompanyAndPoolSupabase(
   const resolvedLottery: LotteryType =
     lotteryType && lotteryType in LOTTERY_CONFIGS ? (lotteryType as LotteryType) : 'MEGA_SENA';
   const resolvedContestMode = contestMode === 'SPECIAL' ? 'SPECIAL' : 'REGULAR';
+  const initialLifecycleStage: PoolLifecycleStage =
+    resolvedPaymentMode === 'DIRECT_PIX' && activationStatus === 'PENDING'
+      ? 'AWAITING_ACTIVATION'
+      : 'OPEN';
+  const snapshotAppFee =
+    customAppFeeOverride !== null
+      ? Math.max(0, customAppFeeOverride)
+      : Math.max(0, Number(settingsRow?.asaas_app_fee_fixed ?? 0.5));
+  const snapshotGatewayFee = Math.max(0, Number(settingsRow?.asaas_gateway_fee_fixed ?? 1.99));
 
-  const { data: poolRow, error: poolErr } = await sb
+  const basePoolInsert = {
+    company_id: compRow.id,
+    creator_user_id: creatorProfile.id,
+    category: 'PRIVATE_USER',
+    visibility: 'PUBLIC',
+    title: String(poolTitle || `Bolão — ${resolvedName}`).trim(),
+    lottery_type: resolvedLottery,
+    contest_mode: resolvedContestMode,
+    contest_number: String(contestNumber || '2950').trim(),
+    collection_mode: resolvedCollectionMode,
+    quota_value: parsedQuota,
+    max_target_amount: parsedMaxTarget,
+    max_quotas: maxQuotas,
+    platform_fee_percent: Number(settingsRow?.default_platform_fee_percent ?? 3.5),
+    start_date: new Date().toISOString(),
+    end_date: endDate || '2026-12-31T16:00:00-03:00',
+    status: 'OPEN',
+    official_receipt_code: `CX-2026-${initials}-${Math.floor(10000 + Math.random() * 90000)}`,
+    drawn_numbers: [],
+    prize_total_amount: 0,
+  };
+
+  const dualPaymentInsert = {
+    ...basePoolInsert,
+    payment_mode: resolvedPaymentMode,
+    activation_fee_amount: activationFeeAmount,
+    activation_status: activationStatus,
+    activation_asaas_payment_id: activationAsaasPaymentId,
+    activation_pix_payload: activationPixPayload,
+    organizer_payout_status: 'PENDING',
+  };
+
+  let { data: poolRow, error: poolErr } = await sb
     .from('pools')
     .insert({
-      company_id: compRow.id,
-      creator_user_id: creatorProfile.id,
-      category: 'PRIVATE_USER',
-      visibility: 'PUBLIC',
-      title: String(poolTitle || `Bolão — ${resolvedName}`).trim(),
-      lottery_type: resolvedLottery,
-      contest_mode: resolvedContestMode,
-      contest_number: String(contestNumber || '2950').trim(),
-      collection_mode: resolvedCollectionMode,
-      quota_value: parsedQuota,
-      max_target_amount: parsedMaxTarget,
-      max_quotas: maxQuotas,
-      platform_fee_percent: Number(settingsRow?.default_platform_fee_percent ?? 3.5),
-      start_date: new Date().toISOString(),
-      end_date: endDate || '2026-12-31T16:00:00-03:00',
-      status: 'OPEN',
-      official_receipt_code: `CX-2026-${initials}-${Math.floor(10000 + Math.random() * 90000)}`,
-      drawn_numbers: [],
-      prize_total_amount: 0,
+      ...dualPaymentInsert,
+      lifecycle_stage: initialLifecycleStage,
+      fiduciary_accepted_at: body.fiduciaryAccepted ? new Date().toISOString() : null,
+      snapshot_app_fee_fixed: snapshotAppFee,
+      snapshot_gateway_fee_fixed: snapshotGatewayFee,
+      snapshot_activation_fee: activationFeeAmount,
     })
     .select('*')
     .single();
+
+  if (poolErr && /column .* does not exist/i.test(poolErr.message || '')) {
+    const dualFallback = await sb.from('pools').insert(dualPaymentInsert).select('*').single();
+    poolRow = dualFallback.data;
+    poolErr = dualFallback.error;
+    if (poolErr && /column .* does not exist/i.test(poolErr.message || '')) {
+      const baseFallback = await sb.from('pools').insert(basePoolInsert).select('*').single();
+      poolRow = baseFallback.data;
+      poolErr = baseFallback.error;
+    }
+  }
 
   if (poolErr || !poolRow) {
     throw new Error(poolErr?.message || 'Erro ao criar bolão.');
@@ -1513,34 +1752,67 @@ export async function createPixPurchaseSupabase(
 
   const { data: settingsRow } = await sb
     .from('platform_settings')
-    .select('default_platform_fee_percent')
+    .select('*')
     .eq('id', true)
     .maybeSingle();
 
+  const poolPaymentMode: PoolPaymentMode =
+    pool.payment_mode === 'DIRECT_PIX' ? 'DIRECT_PIX' : 'ASAAS_AUTO';
+
   const count = Math.max(1, Math.min(1000, Math.floor(Number(quotasCount) || 1)));
   const unitQuotaValue = Number(pool.quota_value);
-  const totalAmount = Number((count * unitQuotaValue).toFixed(2));
-  const feePercent = Number(pool.platform_fee_percent ?? settingsRow?.default_platform_fee_percent ?? 3.5);
-  const platformFeeAmount = Number(((totalAmount * feePercent) / 100).toFixed(2));
-  const netPoolAmount = Number((totalAmount - platformFeeAmount).toFixed(2));
+  const quotasSubtotal = Number((count * unitQuotaValue).toFixed(2));
 
-  // Ensure participant CPF is present (required by Asaas to issue Pix QR Code)
+  let feePercent = 0;
+  let platformFeeAmount = 0;
+  let gatewayFeeAmount = 0;
+  let netPoolAmount = quotasSubtotal;
+  let totalAmount = quotasSubtotal;
+
+  if (poolPaymentMode === 'ASAAS_AUTO') {
+    const appFeeFixed = Math.max(
+      0,
+      Number(
+        pool.snapshot_app_fee_fixed ??
+          company.custom_app_fee_fixed ??
+          settingsRow?.asaas_app_fee_fixed ??
+          0.5
+      )
+    );
+    const gatewayFeeFixed = Math.max(
+      0,
+      Number(pool.snapshot_gateway_fee_fixed ?? settingsRow?.asaas_gateway_fee_fixed ?? 1.99)
+    );
+    platformFeeAmount = Number(appFeeFixed.toFixed(2));
+    gatewayFeeAmount = Number(gatewayFeeFixed.toFixed(2));
+    // 100% of quotasSubtotal goes to the pool; app fee + Asaas Pix fee are added transparently
+    netPoolAmount = quotasSubtotal;
+    totalAmount = Number((quotasSubtotal + platformFeeAmount + gatewayFeeAmount).toFixed(2));
+    feePercent =
+      totalAmount > 0 ? Number(((platformFeeAmount / totalAmount) * 100).toFixed(2)) : 0;
+  }
+
+  // Ensure participant CPF is present when ASAAS_AUTO (Asaas requires payer cpfCnpj)
   const { data: actorProfile } = await sb
     .from('profiles')
     .select('id, cpf, pix_key')
     .eq('id', actor.id)
     .maybeSingle();
 
-  const resolvedParticipantCpf = String(participantCpf || actorProfile?.cpf || '').trim();
-  const cleanDigits = sanitizeDigits(resolvedParticipantCpf);
-  if (cleanDigits.length !== 11) {
+  const rawProvidedCpf = String(participantCpf || actorProfile?.cpf || '').trim();
+  const cleanDigits = sanitizeDigits(rawProvidedCpf);
+
+  if (poolPaymentMode === 'ASAAS_AUTO' && cleanDigits.length !== 11) {
     return {
       status: 400 as const,
       error: 'Informe seu CPF (11 dígitos) para gerar a cobrança Pix no Asaas.',
     };
   }
 
-  if (actorProfile && sanitizeDigits(actorProfile.cpf).length !== 11) {
+  const resolvedParticipantCpf =
+    cleanDigits.length === 11 ? rawProvidedCpf : `SEM-CPF-${actor.id.slice(0, 8)}`;
+
+  if (actorProfile && cleanDigits.length === 11 && sanitizeDigits(actorProfile.cpf).length !== 11) {
     await sb.from('profiles').update({ cpf: resolvedParticipantCpf }).eq('id', actor.id);
   }
 
@@ -1556,7 +1828,7 @@ export async function createPixPurchaseSupabase(
   );
 
   const matchedProfile = await findProfileByIdentifier(
-    resolvedParticipantCpf || participantEmail || ''
+    cleanDigits.length === 11 ? resolvedParticipantCpf : participantEmail || ''
   ).catch(() => null);
 
   if (!participant) {
@@ -1578,7 +1850,7 @@ export async function createPixPurchaseSupabase(
       .single();
     if (partErr || !newPart) throw new Error(partErr?.message || 'Erro ao registrar participante.');
     participant = newPart;
-  } else if (sanitizeDigits(participant.cpf).length !== 11) {
+  } else if (cleanDigits.length === 11 && sanitizeDigits(participant.cpf).length !== 11) {
     const { data: updatedPart } = await sb
       .from('pool_participants')
       .update({ cpf: resolvedParticipantCpf })
@@ -1594,20 +1866,29 @@ export async function createPixPurchaseSupabase(
     dueDate: String(pool.end_date).slice(0, 10),
     description: `${pool.title} - ${count} cota(s) - ${company.name}`,
     externalReference: `${pool.id}_${participant.id}_${Date.now()}`,
-    split: [
-      {
-        walletId: company.asaas_wallet_id,
-        fixedValue: netPoolAmount,
-        percentualValue: Number((100 - feePercent).toFixed(2)),
-        description: `Repasse Automático Bolão ${company.name}`,
-      },
-    ],
+    split:
+      poolPaymentMode === 'ASAAS_AUTO'
+        ? [
+            {
+              walletId: company.asaas_wallet_id,
+              fixedValue: netPoolAmount,
+              percentualValue: Number((100 - feePercent).toFixed(2)),
+              description: `Repasse Automático Bolão ${company.name}`,
+            },
+          ]
+        : [],
   };
 
-  let asaasPaymentId = `pay_asaas_pix_${Math.floor(100000000 + Math.random() * 900000000)}`;
-  let pixQrCodePayload = `00020126580014BR.GOV.BCB.PIX0136asaas-split-${String(company.logo_initials || 'bl').toLowerCase()}-${asaasPaymentId}520400005303986540${String(totalAmount.toFixed(2)).length}${totalAmount.toFixed(2)}5802BR5920BOLAO LOTERIAS SPLIT6009SAO PAULO62070503***6304${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  let asaasPaymentId =
+    poolPaymentMode === 'DIRECT_PIX'
+      ? `direct_pix_${Math.floor(100000000 + Math.random() * 900000000)}`
+      : `pay_asaas_pix_${Math.floor(100000000 + Math.random() * 900000000)}`;
+  let pixQrCodePayload =
+    poolPaymentMode === 'DIRECT_PIX'
+      ? String(company.manager_pix_key || company.manager_cpf || '').trim()
+      : `00020126580014BR.GOV.BCB.PIX0136asaas-split-${String(company.logo_initials || 'bl').toLowerCase()}-${asaasPaymentId}520400005303986540${String(totalAmount.toFixed(2)).length}${totalAmount.toFixed(2)}5802BR5920BOLAO LOTERIAS SPLIT6009SAO PAULO62070503***6304${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
-  if (isAsaasConfigured()) {
+  if (poolPaymentMode === 'ASAAS_AUTO' && isAsaasConfigured()) {
     try {
       const customerId = await ensureAsaasCustomer({
         name: participant.name,
@@ -1645,34 +1926,49 @@ export async function createPixPurchaseSupabase(
   const nowIso = new Date().toISOString();
   const paymentStatus = canAutoConfirm ? 'CONFIRMED' : 'PENDING';
 
-  const { data: insertedPurchase, error: purErr } = await sb
+  const basePurchaseInsert = {
+    pool_id: poolId,
+    company_id: companyId,
+    participant_id: participant.id,
+    buyer_user_id: participant.user_id || matchedProfile?.id || actor.id,
+    participant_name: participant.name,
+    participant_cpf: participant.cpf,
+    participant_email: participant.email || '',
+    participant_whatsapp: participant.whatsapp || '',
+    participant_role: participant.department || '',
+    participant_pix_key: participant.pix_key || '',
+    quotas_count: count,
+    unit_quota_value: unitQuotaValue,
+    total_amount: totalAmount,
+    platform_fee_percent: feePercent,
+    platform_fee_amount: platformFeeAmount,
+    net_pool_amount: netPoolAmount,
+    organizer_wallet_id: company.asaas_wallet_id || '',
+    asaas_payment_id: asaasPaymentId,
+    pix_qr_code_payload: pixQrCodePayload,
+    payment_status: paymentStatus,
+    coupon_hash: couponHash,
+    paid_at: canAutoConfirm ? nowIso : null,
+  };
+
+  let { data: insertedPurchase, error: purErr } = await sb
     .from('quota_purchases')
     .insert({
-      pool_id: poolId,
-      company_id: companyId,
-      participant_id: participant.id,
-      buyer_user_id: participant.user_id || matchedProfile?.id || actor.id,
-      participant_name: participant.name,
-      participant_cpf: participant.cpf,
-      participant_email: participant.email || '',
-      participant_whatsapp: participant.whatsapp || '',
-      participant_role: participant.department || '',
-      participant_pix_key: participant.pix_key || '',
-      quotas_count: count,
-      unit_quota_value: unitQuotaValue,
-      total_amount: totalAmount,
-      platform_fee_percent: feePercent,
-      platform_fee_amount: platformFeeAmount,
-      net_pool_amount: netPoolAmount,
-      organizer_wallet_id: company.asaas_wallet_id || '',
-      asaas_payment_id: asaasPaymentId,
-      pix_qr_code_payload: pixQrCodePayload,
-      payment_status: paymentStatus,
-      coupon_hash: couponHash,
-      paid_at: canAutoConfirm ? nowIso : null,
+      ...basePurchaseInsert,
+      gateway_fee_amount: gatewayFeeAmount,
     })
     .select('*')
     .single();
+
+  if (purErr && /column .* does not exist/i.test(purErr.message || '')) {
+    const fallbackPur = await sb
+      .from('quota_purchases')
+      .insert(basePurchaseInsert)
+      .select('*')
+      .single();
+    insertedPurchase = fallbackPur.data;
+    purErr = fallbackPur.error;
+  }
 
   if (purErr || !insertedPurchase) {
     throw new Error(purErr?.message || 'Erro ao registrar compra de cota.');
@@ -1705,6 +2001,19 @@ export async function createPixPurchaseSupabase(
     integrity_hash: createHash(insertedPurchase.id + asaasPaymentId),
     amount: totalAmount,
   });
+
+  if (canAutoConfirm) {
+    await recordPurchaseLedgerSafe({
+      purchaseId: insertedPurchase.id,
+      poolId,
+      companyId,
+      totalAmount,
+      netPoolAmount,
+      appFeeAmount: platformFeeAmount,
+      gatewayFeeAmount,
+      isDirectPix: poolPaymentMode === 'DIRECT_PIX',
+    });
+  }
 
   const state = await fetchFullDatabaseState(actor);
   const purchase = state.purchases.find((p) => p.id === insertedPurchase.id)!;
@@ -1777,13 +2086,28 @@ export async function conciliatePixPurchaseSupabase(
     amount: Number(purchase.total_amount),
   });
 
-  // Notify buyer in background via Web Push if subscribed
+  // Append double-entry ledger entries (idempotent on reference_key)
+  await recordPurchaseLedgerSafe({
+    purchaseId: purchase.id,
+    poolId: purchase.pool_id,
+    companyId: purchase.company_id || undefined,
+    totalAmount: Number(purchase.total_amount || 0),
+    netPoolAmount: Number(purchase.net_pool_amount || 0),
+    appFeeAmount: Number(purchase.platform_fee_amount || 0),
+    gatewayFeeAmount: Number(purchase.gateway_fee_amount ?? 0),
+    isDirectPix: pool?.payment_mode === 'DIRECT_PIX',
+  });
+
+  // Notify buyer in background via transactional outbox + Web Push
   if (purchase.buyer_user_id) {
-    void sendPushToUser(purchase.buyer_user_id, {
+    void enqueueNotificationOutboxSafe({
+      eventType: 'quota.confirmed',
+      targetUserId: purchase.buyer_user_id,
+      targetPoolId: purchase.pool_id,
       title: 'Pagamento Pix confirmado!',
       body: `Suas ${purchase.quotas_count} cota(s) (${pool?.title || 'Bolão'}) foram conciliadas e seu cupom digital já está disponível.`,
       url: '/',
-      tag: `pix-confirmed-${purchase.id}`,
+      sendImmediately: true,
     }).catch(() => {});
   }
 
@@ -1814,6 +2138,55 @@ export async function handleAsaasWebhookEventSupabase(
 
   if (findErr) throw new Error(findErr.message);
   if (!purchase) {
+    // Also check if payment belongs to a DIRECT_PIX pool activation fee
+    try {
+      const { data: actPool } = await sb
+        .from('pools')
+        .select('*')
+        .eq('activation_asaas_payment_id', asaasPaymentId)
+        .maybeSingle();
+      if (actPool) {
+        const normalizedActEvent = String(eventName || '').toUpperCase();
+        if (normalizedActEvent === 'PAYMENT_RECEIVED' || normalizedActEvent === 'PAYMENT_CONFIRMED') {
+          const { error: actUpdErr } = await sb
+            .from('pools')
+            .update({ activation_status: 'PAID', lifecycle_stage: 'OPEN' })
+            .eq('id', actPool.id);
+          if (actUpdErr && /column .* does not exist/i.test(actUpdErr.message || '')) {
+            await sb.from('pools').update({ activation_status: 'PAID' }).eq('id', actPool.id);
+          }
+          await recordActivationLedgerSafe({
+            poolId: actPool.id,
+            companyId: actPool.company_id || undefined,
+            poolTitle: actPool.title,
+            activationFeeAmount: Number(actPool.activation_fee_amount || 0),
+          });
+          await sb.from('audit_logs').insert({
+            company_id: actPool.company_id,
+            pool_id: actPool.id,
+            action_type: 'PIX_SPLIT_CONCILIATED',
+            actor_name: 'Asaas Webhook (Ativação Bolão)',
+            description: `Taxa única de ativação (30 dias) confirmada para "${actPool.title}" (${asaasPaymentId}).`,
+            integrity_hash: createHash(actPool.id + asaasPaymentId),
+            amount: Number(actPool.activation_fee_amount || 0),
+          });
+          if (actPool.creator_user_id) {
+            void enqueueNotificationOutboxSafe({
+              eventType: 'pool.activated',
+              targetUserId: actPool.creator_user_id,
+              targetPoolId: actPool.id,
+              title: 'Bolão ativado!',
+              body: `Sua taxa única foi confirmada. "${actPool.title}" está liberado com taxa ZERO nas cotas!`,
+              url: '/',
+              sendImmediately: true,
+            }).catch(() => {});
+          }
+          return { handled: true, status: 'pool_activated', poolId: actPool.id };
+        }
+      }
+    } catch {
+      // activation column may not exist before running SQL migration
+    }
     return { handled: false, reason: 'purchase_not_found' };
   }
 
@@ -1853,6 +2226,278 @@ export async function handleAsaasWebhookEventSupabase(
   }
 
   return { handled: false, reason: 'ignored_event' };
+}
+
+export async function confirmPoolActivationSupabase(
+  poolId: string,
+  actor: AuthenticatedActor
+) {
+  if (!isUuid(poolId)) {
+    return { status: 404 as const, error: 'Bolão não encontrado.' };
+  }
+  if (actor.role !== 'SUPER_ADMIN') {
+    return {
+      status: 403 as const,
+      error: 'Somente o administrador (SUPER_ADMIN) ou o webhook Asaas pode confirmar a ativação.',
+    };
+  }
+  const sb = getSupabaseAdmin();
+  const { data: pool } = await sb.from('pools').select('*').eq('id', poolId).maybeSingle();
+  if (!pool) return { status: 404 as const, error: 'Bolão não encontrado.' };
+
+  let { error } = await sb
+    .from('pools')
+    .update({ activation_status: 'PAID', lifecycle_stage: 'OPEN' })
+    .eq('id', poolId);
+  if (error && /column .* does not exist/i.test(error.message || '')) {
+    const fb = await sb.from('pools').update({ activation_status: 'PAID' }).eq('id', poolId);
+    error = fb.error;
+  }
+  if (error && !/column .* does not exist/i.test(error.message || '')) {
+    throw new Error(error.message);
+  }
+
+  await recordActivationLedgerSafe({
+    poolId: pool.id,
+    companyId: pool.company_id || undefined,
+    poolTitle: pool.title,
+    activationFeeAmount: Number(pool.activation_fee_amount || 0),
+  });
+
+  await sb.from('audit_logs').insert({
+    company_id: pool.company_id,
+    pool_id: pool.id,
+    actor_user_id: actor.id,
+    action_type: 'PIX_SPLIT_CONCILIATED',
+    actor_name: `${actor.name} (Admin)`,
+    description: `Ativação do bolão "${pool.title}" confirmada manualmente.`,
+    integrity_hash: createHash(pool.id + 'ACTIVATED'),
+    amount: Number(pool.activation_fee_amount || 0),
+  });
+
+  await logAdminActionSafe({
+    actorUserId: actor.id,
+    actorName: actor.name,
+    action: 'POOL_ACTIVATION_CONFIRMED',
+    entityType: 'pools',
+    entityId: pool.id,
+    metadata: { amount: Number(pool.activation_fee_amount || 0) },
+  });
+
+  const state = await fetchFullDatabaseState(actor);
+  const updated = state.pools.find((p) => p.id === poolId)!;
+  return { status: 200 as const, pool: updated, state };
+}
+
+export async function triggerOrganizerPayoutSupabase(
+  poolId: string,
+  actor: AuthenticatedActor
+) {
+  if (!isUuid(poolId)) {
+    return { status: 404 as const, error: 'Bolão não encontrado.' };
+  }
+
+  const allowed = await isPoolOrganizerOrAdmin(poolId, actor);
+  if (!allowed) {
+    return {
+      status: 403 as const,
+      error: 'Somente o organizador do bolão ou o administrador pode solicitar o repasse consolidado.',
+    };
+  }
+
+  const sb = getSupabaseAdmin();
+  const { data: pool } = await sb.from('pools').select('*').eq('id', poolId).maybeSingle();
+  if (!pool) return { status: 404 as const, error: 'Bolão não encontrado.' };
+
+  if (pool.payment_mode === 'DIRECT_PIX') {
+    return {
+      status: 400 as const,
+      error: 'Este bolão usa Pix Direto (os valores já vão direto para a chave do promotor).',
+    };
+  }
+
+  if (pool.organizer_payout_status === 'TRANSFERRED') {
+    return {
+      status: 409 as const,
+      error: 'O repasse consolidado deste bolão já foi liquidado anteriormente.',
+    };
+  }
+
+  const { data: company } = await sb
+    .from('companies')
+    .select('*')
+    .eq('id', pool.company_id)
+    .maybeSingle();
+
+  const organizerPixKey = String(company?.manager_pix_key || '').trim();
+  if (!organizerPixKey) {
+    return {
+      status: 400 as const,
+      error: 'O organizador não possui Chave Pix cadastrada para receber o repasse.',
+    };
+  }
+
+  const { data: confirmedRows } = await sb
+    .from('quota_purchases')
+    .select('net_pool_amount')
+    .eq('pool_id', poolId)
+    .eq('payment_status', 'CONFIRMED');
+
+  const payoutAmount = Number(
+    (confirmedRows || [])
+      .reduce((acc: number, row: any) => acc + Number(row.net_pool_amount || 0), 0)
+      .toFixed(2)
+  );
+
+  if (payoutAmount <= 0) {
+    return {
+      status: 400 as const,
+      error: 'Ainda não há saldo líquido confirmado neste bolão para repassar.',
+    };
+  }
+
+  // Dual-approval financial governance: amounts above threshold or Tier 1 new promoters enter approval queue
+  const { data: settingsRow } = await sb
+    .from('platform_settings')
+    .select('payout_dual_approval_threshold')
+    .eq('id', true)
+    .maybeSingle();
+  const dualApprovalThreshold = Number(settingsRow?.payout_dual_approval_threshold ?? 2000.0);
+  const requiresDualApproval =
+    actor.role !== 'SUPER_ADMIN' &&
+    (payoutAmount > dualApprovalThreshold || company?.promoter_tier === 'TIER_1_NEW');
+
+  if (requiresDualApproval) {
+    try {
+      const idempKey = `payout_${pool.id}_${Math.round(payoutAmount * 100)}`;
+      const { data: existingReq } = await sb
+        .from('payout_requests')
+        .select('*')
+        .eq('pool_id', pool.id)
+        .eq('status', 'PENDING_APPROVAL')
+        .maybeSingle();
+
+      let reqRow = existingReq;
+      if (!reqRow) {
+        const { data: createdReq, error: reqErr } = await sb
+          .from('payout_requests')
+          .insert({
+            pool_id: pool.id,
+            company_id: pool.company_id || null,
+            requested_by_user_id: actor.id,
+            pix_key: organizerPixKey,
+            amount: payoutAmount,
+            approval_tier: 'DUAL_ADMIN',
+            status: 'PENDING_APPROVAL',
+            idempotency_key: idempKey,
+          })
+          .select('*')
+          .single();
+        if (reqErr) {
+          throw reqErr;
+        }
+        reqRow = createdReq;
+      }
+
+      await sb.from('audit_logs').insert({
+        company_id: pool.company_id,
+        pool_id: pool.id,
+        actor_user_id: actor.id,
+        action_type: 'PIX_GENERATED',
+        actor_name: `${actor.name} (Solicitação Alçada)`,
+        description: `Repasse de R$ ${payoutAmount.toFixed(2)} enviado para aprovação do Financeiro (Alçada > R$ ${dualApprovalThreshold.toFixed(2)} ou Tier 1).`,
+        integrity_hash: createHash(pool.id + idempKey),
+        amount: payoutAmount,
+      });
+
+      const state = await fetchFullDatabaseState(actor);
+      const currentPool = state.pools.find((p) => p.id === poolId)!;
+      return {
+        status: 202 as const,
+        pendingApproval: true,
+        payoutRequestId: reqRow?.id,
+        pool: currentPool,
+        payoutAmount,
+        message: `Repasse de R$ ${payoutAmount.toFixed(2)} encaminhado para aprovação de alçada do Financeiro (acima de R$ ${dualApprovalThreshold.toFixed(2)} ou primeiro bolão).`,
+        state,
+      };
+    } catch (reqCheckErr: any) {
+      // If payout_requests table is not migrated yet, fall through gracefully
+      if (!/relation .* does not exist|could not find the table/i.test(String(reqCheckErr?.message || ''))) {
+        throw reqCheckErr;
+      }
+    }
+  }
+
+  let transferId = `trf_local_${Math.floor(100000000 + Math.random() * 900000000)}`;
+  let transferModeLabel = 'Registro local';
+
+  if (isAsaasConfigured()) {
+    const trf = await createAsaasPixTransfer({
+      value: payoutAmount,
+      pixKey: organizerPixKey,
+      description: `Repasse consolidado Bolão: ${pool.title}`,
+      externalReference: `pool_payout_${pool.id}`,
+    });
+    if (!trf.ok || !trf.transferId) {
+      return {
+        status: 502 as const,
+        error: trf.error || 'O Asaas recusou a transferência Pix. Verifique saldo e chave Pix.',
+      };
+    }
+    transferId = trf.transferId;
+    transferModeLabel = `Asaas Transfer (${trf.status || 'PENDING'})`;
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error: updErr } = await sb
+    .from('pools')
+    .update({
+      organizer_payout_status: 'TRANSFERRED',
+      organizer_payout_transfer_id: transferId,
+      organizer_payout_amount: payoutAmount,
+      organizer_payout_at: nowIso,
+    })
+    .eq('id', poolId);
+
+  if (updErr && !/column .* does not exist/i.test(updErr.message || '')) {
+    throw new Error(updErr.message);
+  }
+
+  await recordPayoutLedgerSafe({
+    poolId: pool.id,
+    companyId: pool.company_id || undefined,
+    transferId,
+    payoutAmount,
+    pixKey: organizerPixKey,
+  });
+
+  await sb.from('audit_logs').insert({
+    company_id: pool.company_id,
+    pool_id: pool.id,
+    actor_user_id: actor.id,
+    action_type: 'PIX_SPLIT_CONCILIATED',
+    actor_name: `${actor.name} (${transferModeLabel})`,
+    description: `Repasse único consolidado de R$ ${payoutAmount.toFixed(2)} enviado via Pix para ${organizerPixKey} (ID: ${transferId}).`,
+    integrity_hash: createHash(pool.id + transferId),
+    amount: payoutAmount,
+  });
+
+  if (pool.creator_user_id) {
+    void enqueueNotificationOutboxSafe({
+      eventType: 'payout.transferred',
+      targetUserId: pool.creator_user_id,
+      targetPoolId: pool.id,
+      title: 'Repasse consolidado enviado!',
+      body: `Transferimos R$ ${payoutAmount.toFixed(2)} via Pix para ${organizerPixKey} (${transferId}).`,
+      url: '/',
+      sendImmediately: true,
+    }).catch(() => {});
+  }
+
+  const state = await fetchFullDatabaseState(actor);
+  const updatedPool = state.pools.find((p) => p.id === poolId)!;
+  return { status: 200 as const, pool: updatedPool, transferId, payoutAmount, state };
 }
 
 export async function registerGamesSupabase(
@@ -2145,7 +2790,41 @@ export async function updateSettingsSupabase(
   }
 
   const nextFee = Number(rawFee.toFixed(2));
-  const patch = {
+  const rawAppFeeFixed = Number(body.asaasAppFeeFixed ?? current?.asaas_app_fee_fixed ?? 0.5);
+  const rawGatewayFeeFixed = Number(
+    body.asaasGatewayFeeFixed ?? current?.asaas_gateway_fee_fixed ?? 1.99
+  );
+  const rawDirectActivationFee = Number(
+    body.directPoolActivationFee ?? current?.direct_pool_activation_fee ?? 10.0
+  );
+
+  const nextAppFeeFixed = Number(
+    Math.max(0, Math.min(100, Number.isFinite(rawAppFeeFixed) ? rawAppFeeFixed : 0.5)).toFixed(2)
+  );
+  const nextGatewayFeeFixed = Number(
+    Math.max(
+      0,
+      Math.min(50, Number.isFinite(rawGatewayFeeFixed) ? rawGatewayFeeFixed : 1.99)
+    ).toFixed(2)
+  );
+  const nextDirectActivationFee = Number(
+    Math.max(
+      0,
+      Math.min(500, Number.isFinite(rawDirectActivationFee) ? rawDirectActivationFee : 10.0)
+    ).toFixed(2)
+  );
+
+  const rawDualThreshold = Number(
+    body.payoutDualApprovalThreshold ?? current?.payout_dual_approval_threshold ?? 2000.0
+  );
+  const nextDualThreshold = Number(
+    Math.max(
+      0,
+      Math.min(100000, Number.isFinite(rawDualThreshold) ? rawDualThreshold : 2000.0)
+    ).toFixed(2)
+  );
+
+  const basePatch = {
     default_platform_fee_percent: nextFee,
     platform_asaas_wallet_id: body.platformAsaasWalletId ?? current?.platform_asaas_wallet_id ?? '',
     asaas_environment: body.asaasEnvironment ?? current?.asaas_environment ?? 'SANDBOX',
@@ -2156,7 +2835,30 @@ export async function updateSettingsSupabase(
     master_organizer_name: body.masterOrganizerName ?? current?.master_organizer_name ?? 'Administrador',
   };
 
-  const { error } = await sb.from('platform_settings').update(patch).eq('id', true);
+  const dualPatch = {
+    ...basePatch,
+    asaas_app_fee_fixed: nextAppFeeFixed,
+    asaas_gateway_fee_fixed: nextGatewayFeeFixed,
+    direct_pool_activation_fee: nextDirectActivationFee,
+  };
+
+  let { error } = await sb
+    .from('platform_settings')
+    .update({
+      ...dualPatch,
+      payout_dual_approval_threshold: nextDualThreshold,
+    })
+    .eq('id', true);
+
+  if (error && /column .* does not exist/i.test(error.message || '')) {
+    const dualRes = await sb.from('platform_settings').update(dualPatch).eq('id', true);
+    error = dualRes.error;
+    if (error && /column .* does not exist/i.test(error.message || '')) {
+      const fallbackRes = await sb.from('platform_settings').update(basePatch).eq('id', true);
+      error = fallbackRes.error;
+    }
+  }
+
   if (error) throw new Error(error.message);
 
   if (body.applyFeeToAllPools) {
@@ -2166,9 +2868,23 @@ export async function updateSettingsSupabase(
   await sb.from('audit_logs').insert({
     actor_user_id: actor.id,
     action_type: 'SETTINGS_UPDATED',
-    actor_name: actor.name || patch.master_organizer_name,
-    description: `Configurações globais de Split Asaas atualizadas. Taxa administrativa padrão: ${nextFee}%.`,
-    integrity_hash: createHash(JSON.stringify(patch)),
+    actor_name: actor.name || basePatch.master_organizer_name,
+    description: `Tarifas atualizadas: App Pix Fixo R$ ${nextAppFeeFixed.toFixed(2)} + Asaas R$ ${nextGatewayFeeFixed.toFixed(2)} | Taxa Bolão Direto (30d): R$ ${nextDirectActivationFee.toFixed(2)} | Alçada Repasse: R$ ${nextDualThreshold.toFixed(2)}.`,
+    integrity_hash: createHash(JSON.stringify(basePatch) + nextAppFeeFixed + nextDualThreshold),
+  });
+
+  await logAdminActionSafe({
+    actorUserId: actor.id,
+    actorName: actor.name,
+    action: 'SETTINGS_UPDATED',
+    entityType: 'platform_settings',
+    entityId: 'global',
+    metadata: {
+      nextAppFeeFixed,
+      nextGatewayFeeFixed,
+      nextDirectActivationFee,
+      nextDualThreshold,
+    },
   });
 
   const state = await fetchFullDatabaseState(actor);

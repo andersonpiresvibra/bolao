@@ -70,7 +70,12 @@ import {
   Clock,
   Search,
   Edit3,
+  ArrowUpRight,
 } from 'lucide-react';
+import cardArtLoterias from '../assets/images/card_art_loterias_1796154400596.jpg';
+import cardArtMeusJogos from '../assets/images/card_art_meus_jogos_1796154402324.jpg';
+import cardArtBoloes from '../assets/images/card_art_boloes_1796154404171.jpg';
+import cardArtFavoritos from '../assets/images/card_art_favoritos_1796154404585.jpg';
 
 export type ModalTopic =
   | 'INICIO'
@@ -1040,12 +1045,17 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
     }
   }, [directOpenCompanyId, allYearPools, onClearDirectOpenCompany]);
 
-  // Grid Cards Definition (Simple 1-word titles)
+  // Grid Cards Definition (Art-Directed 3D Bento Cards)
   const serviceGridItems: {
     id: ModalTopic;
     title: string;
     subtitle: string;
     icon: React.ReactNode;
+    artImage: string;
+    fallbackBg: string;
+    scrimClass: string;
+    badgeClass: string;
+    ringClass: string;
     badgeAlert?: boolean;
     highlight?: boolean;
   }[] = [
@@ -1053,26 +1063,154 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
       id: 'PALPITES',
       title: 'Loterias',
       subtitle: 'Criar jogos e bolões',
-      icon: <Clover className="w-5 h-5" />,
+      artImage: cardArtLoterias,
+      fallbackBg: 'bg-[#043927]',
+      scrimClass:
+        'bg-gradient-to-r from-[#022419]/92 via-[#043927]/55 to-transparent',
+      badgeClass:
+        'bg-emerald-300/18 border-emerald-200/35 text-emerald-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_rgba(2,44,34,0.35)]',
+      ringClass: 'ring-emerald-200/30 hover:ring-emerald-200/60',
+      icon: (
+        <svg viewBox="0 0 28 28" fill="none" className="w-5 h-5" aria-hidden="true">
+          <path
+            d="M14 13.5C14 9.6 10.6 6.2 8.2 8.6C5.8 11 9.2 14 13.5 14C9.2 14 5.8 17 8.2 19.4C10.6 21.8 14 18.4 14 14.5C14 18.4 17.4 21.8 19.8 19.4C22.2 17 18.8 14 14.5 14C18.8 14 22.2 11 19.8 8.6C17.4 6.2 14 9.6 14 13.5Z"
+            fill="url(#cloverGrad)"
+            stroke="#ECFDF5"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M14 14.5C14 18.5 12.6 21.4 10.4 23.2"
+            stroke="#A7F3D0"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+          <circle cx="14" cy="14" r="2" fill="#FDE68A" />
+          <defs>
+            <linearGradient id="cloverGrad" x1="7" y1="7" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#6EE7B7" />
+              <stop offset="1" stopColor="#10B981" />
+            </linearGradient>
+          </defs>
+        </svg>
+      ),
       highlight: true,
     },
     {
       id: 'MEUS_JOGOS',
       title: 'Meus Jogos',
       subtitle: 'Elaborados, feitos e conferidor',
-      icon: <Ticket className="w-5 h-5" />,
+      artImage: cardArtMeusJogos,
+      fallbackBg: 'bg-[#09203F]',
+      scrimClass:
+        'bg-gradient-to-r from-[#06162E]/92 via-[#09203F]/58 to-transparent',
+      badgeClass:
+        'bg-sky-300/18 border-sky-200/35 text-sky-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_rgba(7,24,52,0.4)]',
+      ringClass: 'ring-sky-200/30 hover:ring-sky-200/60',
+      icon: (
+        <svg viewBox="0 0 28 28" fill="none" className="w-5 h-5" aria-hidden="true">
+          <path
+            d="M5.5 9.5C5.5 8.12 6.62 7 8 7H20C21.38 7 22.5 8.12 22.5 9.5V11.6C21.2 11.9 20.25 12.86 20.25 14C20.25 15.14 21.2 16.1 22.5 16.4V18.5C22.5 19.88 21.38 21 20 21H8C6.62 21 5.5 19.88 5.5 18.5V16.4C6.8 16.1 7.75 15.14 7.75 14C7.75 12.86 6.8 11.9 5.5 11.6V9.5Z"
+            fill="url(#ticketGrad)"
+            stroke="#E0F2FE"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M11.2 14.2L13.2 16.2L17.2 11.8"
+            stroke="#FDE68A"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <defs>
+            <linearGradient id="ticketGrad" x1="5.5" y1="7" x2="22.5" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#7DD3FC" stopOpacity="0.95" />
+              <stop offset="1" stopColor="#0284C7" stopOpacity="0.85" />
+            </linearGradient>
+          </defs>
+        </svg>
+      ),
     },
     {
       id: 'GRUPOS',
       title: 'Bolões',
       subtitle: 'Cotas e grupos',
-      icon: <Users className="w-5 h-5" />,
+      artImage: cardArtBoloes,
+      fallbackBg: 'bg-[#141838]',
+      scrimClass:
+        'bg-gradient-to-r from-[#0F132E]/94 via-[#171D42]/60 to-transparent',
+      badgeClass:
+        'bg-amber-300/18 border-amber-200/35 text-amber-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_rgba(15,19,46,0.45)]',
+      ringClass: 'ring-amber-200/30 hover:ring-amber-200/60',
+      icon: (
+        <svg viewBox="0 0 28 28" fill="none" className="w-5 h-5" aria-hidden="true">
+          <ellipse
+            cx="14"
+            cy="14.5"
+            rx="10.2"
+            ry="4.2"
+            transform="rotate(-24 14 14.5)"
+            stroke="#FDE68A"
+            strokeWidth="1.35"
+            strokeOpacity="0.85"
+          />
+          <circle cx="14" cy="10.2" r="3.1" fill="url(#goldOrb1)" stroke="#FEF3C7" strokeWidth="1" />
+          <circle cx="9.8" cy="16.4" r="2.7" fill="url(#goldOrb2)" stroke="#FEF3C7" strokeWidth="1" />
+          <circle cx="18.2" cy="16.4" r="2.7" fill="url(#goldOrb2)" stroke="#FEF3C7" strokeWidth="1" />
+          <defs>
+            <linearGradient id="goldOrb1" x1="11" y1="7" x2="17" y2="13" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#FEF3C7" />
+              <stop offset="1" stopColor="#F59E0B" />
+            </linearGradient>
+            <linearGradient id="goldOrb2" x1="8" y1="14" x2="20" y2="19" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#FDE68A" />
+              <stop offset="1" stopColor="#D97706" />
+            </linearGradient>
+          </defs>
+        </svg>
+      ),
     },
     {
       id: 'FAVORITOS',
       title: 'Favoritos',
       subtitle: 'Salvos',
-      icon: <Heart className="w-5 h-5" />,
+      artImage: cardArtFavoritos,
+      fallbackBg: 'bg-[#2E0A49]',
+      scrimClass:
+        'bg-gradient-to-r from-[#1F0533]/92 via-[#2E0A49]/58 to-transparent',
+      badgeClass:
+        'bg-pink-300/18 border-pink-200/35 text-pink-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_14px_rgba(38,6,58,0.42)]',
+      ringClass: 'ring-pink-200/30 hover:ring-pink-200/60',
+      icon: (
+        <svg viewBox="0 0 28 28" fill="none" className="w-5 h-5" aria-hidden="true">
+          <path
+            d="M14 21.8C13.6 21.8 6.5 16.9 6.5 11.4C6.5 8.8 8.5 6.8 10.9 6.8C12.3 6.8 13.4 7.5 14 8.5C14.6 7.5 15.7 6.8 17.1 6.8C19.5 6.8 21.5 8.8 21.5 11.4C21.5 16.9 14.4 21.8 14 21.8Z"
+            fill="url(#rubyHeart)"
+            stroke="#FCE7F3"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M10.5 10.2C10.9 9.4 11.7 9 12.4 9.1"
+            stroke="#FFFFFF"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+            strokeOpacity="0.8"
+          />
+          <path
+            d="M21.8 6.5L22.3 7.9L23.7 8.4L22.3 8.9L21.8 10.3L21.3 8.9L19.9 8.4L21.3 7.9L21.8 6.5Z"
+            fill="#FDE68A"
+          />
+          <defs>
+            <linearGradient id="rubyHeart" x1="7" y1="7" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#F9A8D4" />
+              <stop offset="0.55" stopColor="#EC4899" />
+              <stop offset="1" stopColor="#BE185D" />
+            </linearGradient>
+          </defs>
+        </svg>
+      ),
     },
   ];
 
@@ -6656,7 +6794,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
           </h3>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-3">
           {serviceGridItems.map((item) => (
             <button
               key={item.id}
@@ -6668,28 +6806,54 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                 }
                 setActiveSection(item.id);
               }}
-              className={`caixa-tile p-3 flex flex-col items-center justify-center text-center min-h-[96px] relative cursor-pointer ${
-                item.highlight ? 'border-[#008B47]/40 bg-[#F0FDF4]/40' : ''
-              }`}
+              className={`group relative overflow-hidden rounded-[18px] min-h-[144px] p-3.5 flex flex-col justify-between text-left cursor-pointer select-none ${item.fallbackBg} ring-1 ring-inset ${item.ringClass} shadow-[0_12px_26px_-10px_rgba(15,23,42,0.48)] hover:shadow-[0_18px_32px_-10px_rgba(15,23,42,0.62)] hover:-translate-y-0.5 active:scale-[0.98] transition-all duration-300`}
             >
-              {item.badgeAlert && (
-                <span className="absolute top-1.5 right-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded-[3px] bg-[#FEF3C7] text-[#B45309]">
-                  80%+
-                </span>
-              )}
+              {/* Arte 3D de Fundo (Glassmorphism Editorial) */}
+              <img
+                src={item.artImage}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover object-right pointer-events-none transition-transform duration-500 ease-out group-hover:scale-[1.07]"
+              />
+
+              {/* Véu Direcional de Legibilidade + Brilho Especular Superior */}
               <div
-                className={`caixa-icon-halo mb-2 ${
-                  item.highlight ? 'bg-[#DCFCE7] text-[#008B47]' : ''
-                }`}
-              >
-                {item.icon}
+                aria-hidden="true"
+                className={`absolute inset-0 pointer-events-none ${item.scrimClass}`}
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-3 top-0 h-px bg-gradient-to-r from-transparent via-white/50 to-transparent pointer-events-none"
+              />
+
+              {/* Topo do Card: Ícone Frosted Glass + Ação Sutil */}
+              <div className="relative z-10 flex items-start justify-between w-full">
+                <div
+                  className={`w-10 h-10 rounded-[12px] backdrop-blur-md border flex items-center justify-center transition-transform duration-300 group-hover:scale-105 ${item.badgeClass}`}
+                >
+                  {item.icon}
+                </div>
+
+                {item.badgeAlert ? (
+                  <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-[6px] bg-amber-300/95 text-amber-950 shadow-xs">
+                    80%+
+                  </span>
+                ) : (
+                  <span className="w-6 h-6 rounded-full bg-white/12 border border-white/20 backdrop-blur-sm flex items-center justify-center text-white/80 group-hover:bg-white/25 group-hover:text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all duration-300">
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </span>
+                )}
               </div>
-              <span className="text-[11px] font-bold text-[#1E293B] leading-tight">
-                {item.title}
-              </span>
-              <span className="text-[10px] text-[#5F6C7B] mt-0.5 leading-tight">
-                {item.subtitle}
-              </span>
+
+              {/* Base do Card: Tipografia Editorial de Alto Contraste */}
+              <div className="relative z-10 mt-5 pr-4">
+                <span className="block font-display text-[14.5px] font-extrabold text-white tracking-[-0.015em] leading-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
+                  {item.title}
+                </span>
+                <span className="block text-[10.5px] font-medium text-white/85 mt-0.5 leading-[1.3] drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]">
+                  {item.subtitle}
+                </span>
+              </div>
             </button>
           ))}
         </div>

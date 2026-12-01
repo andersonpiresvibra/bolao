@@ -12,7 +12,34 @@ export type LotteryType =
 
 export type CollectionMode = 'FIXED_QUOTA' | 'MAX_TARGET';
 
+export type PoolPaymentMode = 'ASAAS_AUTO' | 'DIRECT_PIX';
+
+export type PoolActivationStatus = 'PENDING' | 'PAID' | 'WAIVED';
+
+export type OrganizerPayoutStatus = 'PENDING' | 'TRANSFERRED';
+
 export type PoolStatus = 'OPEN' | 'CLOSED' | 'DRAWN';
+
+export type PoolLifecycleStage =
+  | 'DRAFT'
+  | 'AWAITING_ACTIVATION'
+  | 'OPEN'
+  | 'COLLECTION_CLOSED'
+  | 'BETS_REGISTERED'
+  | 'AWAITING_DRAW'
+  | 'DRAWN_AUDITED'
+  | 'SETTLED'
+  | 'CANCELLED';
+
+export type PromoterTier = 'TIER_1_NEW' | 'TIER_2_VERIFIED' | 'TIER_3_ENTERPRISE';
+
+export type CommercialPlan =
+  | 'STANDARD'
+  | 'PROMOTER_PRO_MONTHLY'
+  | 'CREDIT_PACK'
+  | 'VIP_WAIVED';
+
+export type AsaasKycStatus = 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export type PaymentStatus = 'PENDING' | 'CONFIRMED' | 'OVERDUE' | 'REFUNDED';
 
@@ -43,43 +70,50 @@ export interface FavoriteGame {
 export interface SystemUser {
   id: string;
   name: string;
-  username?: string; // Nome de usuário (Ex. Fulano@)
+  username?: string;
   whatsapp: string;
   cpf: string;
   email: string;
-  password?: string; // Senha de acesso ao sistema
+  password?: string;
   companyName: string;
   companyId?: string;
-  jobTitle: string; // Função
-  pixKey: string; // Chave Pix para recebimento
+  jobTitle: string;
+  pixKey: string;
   avatarInitials: string;
-  monthlySpendingLimit?: number; // Teto mensal configurável (Jogo Responsável)
-  favoriteLotteries?: LotteryType[]; // Loterias favoritas exibidas em Meus Jogos
-  favoriteNumbers?: Partial<Record<LotteryType, number[]>>; // Dezenas favoritas por modalidade
-  favoriteGames?: FavoriteGame[]; // Combinações favoritas salvas
-  effectiveGames?: EffectiveGame[]; // Jogos efetivados (a fazer ou feitos na lotérica)
+  monthlySpendingLimit?: number;
+  favoriteLotteries?: LotteryType[];
+  favoriteNumbers?: Partial<Record<LotteryType, number[]>>;
+  favoriteGames?: FavoriteGame[];
+  effectiveGames?: EffectiveGame[];
   role?: UserRole;
   createdAt: string;
 }
 
 export interface Company {
   id: string;
-  tenantSlug?: string; // Identificador multitenant exclusivo da empresa
+  tenantSlug?: string;
   name: string;
   cnpj: string;
-  segment: string; // Setor (Mecânica, DOT, Orange Cap, Limpeza, etc.)
+  segment: string;
   logoInitials: string;
   logoColor: string;
-  logoUrl?: string; // Logotipo (imagem base64 ou URL)
+  logoUrl?: string;
   managerId?: string;
   managerName: string;
-  managerRole?: string; // Função do responsável
-  managerPixKey?: string; // Chave Pix de recebimento do responsável
+  managerRole?: string;
+  managerPixKey?: string;
   managerCpf: string;
   managerEmail: string;
   managerWhatsapp: string;
   asaasWalletId: string;
   cityState: string;
+  promoterTier?: PromoterTier;
+  commercialPlan?: CommercialPlan;
+  poolCreditsRemaining?: number;
+  customAppFeeFixed?: number | null;
+  customActivationFee?: number | null;
+  asaasKycStatus?: AsaasKycStatus;
+  asaasAccountId?: string;
   createdAt: string;
 }
 
@@ -95,6 +129,22 @@ export interface Pool {
   maxTargetAmount: number;
   maxQuotas: number;
   platformFeePercent: number;
+  paymentMode?: PoolPaymentMode;
+  activationFeeAmount?: number;
+  activationStatus?: PoolActivationStatus;
+  activationAsaasPaymentId?: string;
+  activationPixPayload?: string;
+  organizerPayoutStatus?: OrganizerPayoutStatus;
+  organizerPayoutTransferId?: string;
+  organizerPayoutAmount?: number;
+  organizerPayoutAt?: string;
+  lifecycleStage?: PoolLifecycleStage;
+  receiptImageUrl?: string;
+  receiptVerifiedAt?: string;
+  fiduciaryAcceptedAt?: string;
+  snapshotAppFeeFixed?: number;
+  snapshotGatewayFeeFixed?: number;
+  snapshotActivationFee?: number;
   startDate: string;
   endDate: string;
   status: PoolStatus;
@@ -112,8 +162,8 @@ export interface Participant {
   cpf: string;
   email: string;
   whatsapp: string;
-  department: string; // Função / Setor
-  pixKey?: string; // Chave Pix para recebimento
+  department: string;
+  pixKey?: string;
   registeredBy: 'SELF' | 'MANAGER';
   createdAt: string;
 }
@@ -134,6 +184,7 @@ export interface QuotaPurchase {
   totalAmount: number;
   platformFeePercent: number;
   platformFeeAmount: number;
+  gatewayFeeAmount?: number;
   netPoolAmount: number;
   organizerWalletId: string;
   asaasPaymentId: string;
@@ -155,6 +206,7 @@ export interface LotteryGame {
   equivalentSimpleBets: number;
   cost: number;
   lotericaReceiptCode: string;
+  receiptImageUrl?: string;
   registeredAt: string;
   authorId?: string;
   authorName?: string;
@@ -201,12 +253,151 @@ export interface AuditLog {
 
 export interface PlatformSettings {
   defaultPlatformFeePercent: number;
+  asaasAppFeeFixed: number;
+  asaasGatewayFeeFixed: number;
+  directPoolActivationFee: number;
+  payoutDualApprovalThreshold?: number;
   platformAsaasWalletId: string;
   asaasEnvironment: 'SANDBOX' | 'PRODUCTION';
   asaasWebhookActive: boolean;
   supabaseSyncEnabled: boolean;
   supabaseProjectUrl: string;
   masterOrganizerName: string;
+}
+
+export interface LedgerEntryRecord {
+  id: string;
+  referenceKey: string;
+  entryGroupId: string;
+  accountCode: string;
+  accountType: 'ASSET' | 'LIABILITY' | 'REVENUE' | 'EXPENSE';
+  direction: 'DEBIT' | 'CREDIT';
+  amount: number;
+  poolId?: string;
+  companyId?: string;
+  purchaseId?: string;
+  description: string;
+  createdAt: string;
+}
+
+export interface AsaasWebhookEventRecord {
+  id: string;
+  eventId: string;
+  eventName: string;
+  asaasPaymentId?: string;
+  status: 'RECEIVED' | 'PROCESSED' | 'FAILED' | 'IGNORED';
+  errorMessage?: string;
+  processedAt?: string;
+  createdAt: string;
+}
+
+export interface PayoutRequestRecord {
+  id: string;
+  poolId: string;
+  companyId?: string;
+  poolTitle?: string;
+  companyName?: string;
+  pixKey: string;
+  amount: number;
+  approvalTier: 'AUTO' | 'DUAL_APPROVAL';
+  status: 'PENDING_APPROVAL' | 'APPROVED' | 'TRANSFERRED' | 'REJECTED' | 'FAILED';
+  asaasTransferId?: string;
+  rejectionReason?: string;
+  createdAt: string;
+  decidedAt?: string;
+}
+
+export interface NotificationOutboxRecord {
+  id: string;
+  eventType: string;
+  targetUserId?: string;
+  targetPoolId?: string;
+  title: string;
+  body: string;
+  url: string;
+  channel: 'WEB_PUSH' | 'WHATSAPP' | 'SYSTEM';
+  status: 'PENDING' | 'SENT' | 'FAILED';
+  attempts: number;
+  lastError?: string;
+  createdAt: string;
+  sentAt?: string;
+}
+
+export interface AdminAccessLogRecord {
+  id: string;
+  actorUserId?: string;
+  actorName: string;
+  action: string;
+  entityType?: string;
+  entityId?: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ErpOperationalAlert {
+  id: string;
+  severity: 'CRITICAL' | 'WARNING' | 'INFO';
+  category: 'VOLANTE' | 'WEBHOOK' | 'PAYOUT' | 'ACTIVATION' | 'RECONCILIATION';
+  title: string;
+  description: string;
+  poolId?: string;
+  companyId?: string;
+}
+
+export interface ErpDreSummary {
+  grossQuotaVolume: number;
+  appFeeRevenueFromQuotas: number;
+  activationFeeRevenue: number;
+  totalPlatformRevenue: number;
+  estimatedGatewayCost: number;
+  netPlatformMargin: number;
+  custodyLiabilityOpen: number;
+  custodyTransferredTotal: number;
+  pendingReceivablesVolume: number;
+  totalConfirmedQuotas: number;
+  ledgerBalanced: boolean;
+  totalLedgerDebits: number;
+  totalLedgerCredits: number;
+}
+
+export interface AsaasReconciliationItem {
+  referenceId: string;
+  kind: 'QUOTA_PURCHASE' | 'POOL_ACTIVATION' | 'ORGANIZER_PAYOUT';
+  label: string;
+  localAmount: number;
+  asaasAmount: number | null;
+  localStatus: string;
+  asaasStatus: string;
+  matchStatus: 'MATCHED' | 'BREAK' | 'LOCAL_ONLY' | 'PENDING_EXPIRED';
+}
+
+export interface AsaasReconciliationResult {
+  checkedAt: string;
+  asaasConnected: boolean;
+  asaasBalance: number | null;
+  expectedAsaasCustodyPlusRevenue: number;
+  matchedCount: number;
+  breakCount: number;
+  pendingExpiredCount: number;
+  items: AsaasReconciliationItem[];
+  note?: string;
+}
+
+export interface ErpOverviewResponse {
+  schemaReady: {
+    ledger: boolean;
+    webhooks: boolean;
+    payoutRequests: boolean;
+    outbox: boolean;
+    adminLogs: boolean;
+  };
+  dre: ErpDreSummary;
+  alerts: ErpOperationalAlert[];
+  ledgerEntries: LedgerEntryRecord[];
+  webhookEvents: AsaasWebhookEventRecord[];
+  payoutRequests: PayoutRequestRecord[];
+  outbox: NotificationOutboxRecord[];
+  adminLogs: AdminAccessLogRecord[];
 }
 
 export interface DatabaseState {
