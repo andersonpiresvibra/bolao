@@ -4,9 +4,39 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+  const buildVersion =
+    command === 'build'
+      ? new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14)
+      : 'dev';
+
+  const versionPayload = JSON.stringify({
+    version: buildVersion,
+    builtAt: new Date().toISOString(),
+  });
+
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(buildVersion),
+    },
     plugins: [
+      {
+        name: 'volant-version-manifest',
+        configureServer(server) {
+          server.middlewares.use('/version.json', (_req, res) => {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.end(versionPayload);
+          });
+        },
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'version.json',
+            source: versionPayload,
+          });
+        },
+      },
       react(),
       tailwindcss(),
       VitePWA({
@@ -57,6 +87,7 @@ export default defineConfig(() => {
         },
         injectManifest: {
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
+          globIgnores: ['**/version.json'],
         },
         devOptions: {
           enabled: true,

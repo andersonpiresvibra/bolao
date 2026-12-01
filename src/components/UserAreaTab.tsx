@@ -71,6 +71,7 @@ import {
   Search,
   Edit3,
   ArrowUpRight,
+  LayoutGrid,
 } from 'lucide-react';
 import cardArtLoterias from '../assets/images/card_art_loterias_1796154400596.jpg';
 import cardArtMeusJogos from '../assets/images/card_art_meus_jogos_1796154402324.jpg';
@@ -101,12 +102,18 @@ interface UserAreaTabProps {
   directOpenCompanyId?: string | null;
   onClearDirectOpenCompany?: () => void;
   onSelectCompany: (companyId: string) => void;
-  onUpdateUser: (updatedFields: Partial<SystemUser>) => Promise<void>;
-  onCreateSuggestion: (payload: { numbers: number[]; rationale: string }) => Promise<void>;
+  onUpdateUser: (updatedFields: Partial<SystemUser>) => Promise<boolean>;
+  onAddEffectiveGames: (games: EffectiveGame[]) => Promise<boolean>;
+  onUpdateEffectiveGame: (
+    gameId: string,
+    patch: Partial<EffectiveGame>
+  ) => Promise<boolean>;
+  onDeleteEffectiveGame: (gameId: string) => Promise<boolean>;
+  onCreateSuggestion: (payload: { numbers: number[]; rationale: string }) => Promise<boolean>;
   onOpenCoupon: (purchase: QuotaPurchase) => void;
   activeModalTopic?: ModalTopic;
   onChangeModalTopic?: (topic: ModalTopic) => void;
-  onNotify?: (msg: string) => void;
+  onNotify?: (msg: string, isError?: boolean) => void;
   onOpenPromoter?: (preset?: {
     lotteryType: LotteryType;
     contestMode: 'REGULAR' | 'SPECIAL';
@@ -153,6 +160,9 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
   onClearDirectOpenCompany,
   onSelectCompany,
   onUpdateUser,
+  onAddEffectiveGames,
+  onUpdateEffectiveGame,
+  onDeleteEffectiveGame,
   onCreateSuggestion,
   onOpenCoupon,
   activeModalTopic,
@@ -161,6 +171,19 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
   onOpenPromoter,
   onOpenPersonalPrint,
 }) => {
+  const [savingPalpiteIds, setSavingPalpiteIds] = useState<Record<string, boolean>>({});
+  const [savingAllPalpites, setSavingAllPalpites] = useState(false);
+
+  const createUuidV4 = () => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      const v = c === 'x' ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  };
   const [internalSection, setInternalSection] = useState<ModalTopic>(null);
   const activeSection = activeModalTopic !== undefined ? activeModalTopic : internalSection;
   const setActiveSection = (topic: ModalTopic) => {
@@ -303,8 +326,12 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
   const [genBalanceParity, setGenBalanceParity] = useState<boolean>(
     initialGenCache?.balanceParity ?? true
   );
+  const [genWorkspaceTab, setGenWorkspaceTab] = useState<'GERADOR' | 'QUADRO'>('GERADOR');
+  const [genBoardMode, setGenBoardMode] = useState<'SELECT' | 'EXCLUDE'>('SELECT');
+  const [savingDirectBoardGame, setSavingDirectBoardGame] = useState(false);
+  const [lastSavedBoardSig, setLastSavedBoardSig] = useState<string | null>(null);
   const [genSwipeStep, setGenSwipeStep] = useState<number>(
-    initialGenCache?.swipeStep ?? 0
+    Math.max(0, Math.min(3, initialGenCache?.swipeStep ?? 0))
   );
   const swipeContainerRef = useRef<HTMLDivElement | null>(null);
   const generatedResultsRef = useRef<HTMLDivElement | null>(null);
@@ -345,7 +372,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
   }, [participants, currentUser.cpf, currentUser.name]);
 
   const scrollToSwipeStep = (stepIdx: number) => {
-    const clamped = Math.max(0, Math.min(4, stepIdx));
+    const clamped = Math.max(0, Math.min(3, stepIdx));
     setGenSwipeStep(clamped);
     const container = swipeContainerRef.current;
     if (container) {
@@ -358,6 +385,36 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
       }
     }
   };
+
+  const handleGoToQuadroDeDezenas = () => {
+    setGenWorkspaceTab('QUADRO');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleBackToGeradorTab = (targetStep?: number) => {
+    if (typeof targetStep === 'number') {
+      setGenSwipeStep(Math.max(0, Math.min(3, targetStep)));
+    }
+    setGenWorkspaceTab('GERADOR');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    if (!isGeneratorToolOpen || genWorkspaceTab !== 'GERADOR') return;
+    const rafId = window.requestAnimationFrame(() => {
+      const container = swipeContainerRef.current;
+      if (!container) return;
+      const clamped = Math.max(0, Math.min(3, genSwipeStep));
+      const cardEl = container.children[clamped] as HTMLElement | undefined;
+      if (cardEl) {
+        container.scrollTo({
+          left: cardEl.offsetLeft - container.offsetLeft,
+          behavior: 'auto',
+        });
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [genWorkspaceTab, isGeneratorToolOpen]);
 
   const handlePrintPersonalGames = (
     itemsToPrint: { id: string; numbers: number[]; cost?: number }[],
@@ -417,6 +474,9 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
     fetchLotteryStatsFromApi(genLotteryType);
     setGenStep1Pending([]);
     setGenStep3Pending([]);
+    setLastSavedBoardSig(null);
+    setGenBoardMode('SELECT');
+    setGenWorkspaceTab('GERADOR');
 
     if (isSwitching) {
       const cfg = LOTTERY_CONFIGS[genLotteryType];
@@ -434,7 +494,9 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
           if (cached.mixPreset) setGenMixPreset(cached.mixPreset);
           if (typeof cached.hotPercentage === 'number') setGenHotPercentage(cached.hotPercentage);
           if (typeof cached.balanceParity === 'boolean') setGenBalanceParity(cached.balanceParity);
-          if (typeof cached.swipeStep === 'number') setGenSwipeStep(cached.swipeStep);
+          if (typeof cached.swipeStep === 'number') {
+            setGenSwipeStep(Math.max(0, Math.min(3, cached.swipeStep)));
+          }
         } else {
           setGenDozensCount(cfg.minNumbers);
           setGenStep1Fixed([]);
@@ -667,11 +729,191 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
 
     setGeneratedPalpites((prev) => [...items, ...prev]);
     onNotify?.(
-      `${items.length} novo(s) jogo(s) gerado(s) para a ${LOTTERY_CONFIGS[genLotteryType].name}! Escolha abaixo onde deseja salvá-los.`
+      `${items.length} novo(s) jogo(s) gerado(s) para a ${LOTTERY_CONFIGS[genLotteryType].name}! Salve abaixo em Meus Jogos.`
     );
     setTimeout(() => {
       generatedResultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 120);
+  };
+
+  const handleToggleFinalBoardNumber = (
+    num: number,
+    allChosenSet: Set<number>,
+    allEliminatedSet: Set<number>
+  ) => {
+    const cfg = LOTTERY_CONFIGS[genLotteryType];
+    setLastSavedBoardSig(null);
+
+    if (genBoardMode === 'SELECT') {
+      // Toque em dezena verde (incluída): desmarca de todas as etapas
+      if (allChosenSet.has(num)) {
+        setGenStep1Fixed((prev) => prev.filter((n) => n !== num));
+        setGenFixedNumbers((prev) => prev.filter((n) => n !== num));
+        setGenSelectedFavNumbers((prev) => prev.filter((n) => n !== num));
+        return;
+      }
+      // Toque em dezena vermelha (excluída): desfaz a exclusão e libera a dezena na grade
+      if (allEliminatedSet.has(num)) {
+        setGenStep1Excluded((prev) => prev.filter((n) => n !== num));
+        setGenExcludedNumbers((prev) => prev.filter((n) => n !== num));
+        return;
+      }
+      // Toque em dezena livre: seleciona (verde) até o limite escolhido
+      if (allChosenSet.size >= genDozensCount) {
+        onNotify?.(
+          `Limite de ${genDozensCount} dezenas atingido. Desmarque uma verde ou aumente o número de dezenas.`
+        );
+        return;
+      }
+      setGenFixedNumbers((prev) =>
+        prev.includes(num) ? prev : [...prev, num].sort((a, b) => a - b)
+      );
+      return;
+    }
+
+    // Modo EXCLUIR (vermelho)
+    if (allEliminatedSet.has(num)) {
+      setGenStep1Excluded((prev) => prev.filter((n) => n !== num));
+      setGenExcludedNumbers((prev) => prev.filter((n) => n !== num));
+      return;
+    }
+
+    const maxExcludable = Math.max(0, cfg.totalPoolNumbers - genDozensCount);
+    if (allEliminatedSet.size >= maxExcludable) {
+      onNotify?.(
+        `É necessário manter ao menos ${genDozensCount} dezenas livres para montar um jogo da ${cfg.name}.`,
+        true
+      );
+      return;
+    }
+
+    // Remove de qualquer seleção verde e marca como excluída
+    setGenStep1Fixed((prev) => prev.filter((n) => n !== num));
+    setGenFixedNumbers((prev) => prev.filter((n) => n !== num));
+    setGenSelectedFavNumbers((prev) => prev.filter((n) => n !== num));
+    setGenExcludedNumbers((prev) =>
+      prev.includes(num) ? prev : [...prev, num].sort((a, b) => a - b)
+    );
+  };
+
+  const handleCompleteFinalBoard = (
+    allChosenNumbers: number[],
+    allEliminatedNumbers: number[]
+  ) => {
+    const cfg = LOTTERY_CONFIGS[genLotteryType];
+    if (allChosenNumbers.length >= genDozensCount) {
+      onNotify?.(`O volante já possui ${allChosenNumbers.length} dezenas marcadas.`);
+      return;
+    }
+
+    const totalEligible = cfg.totalPoolNumbers - allEliminatedNumbers.length;
+    if (totalEligible < genDozensCount) {
+      const needRestore = genDozensCount - totalEligible;
+      onNotify?.(
+        `Você excluiu ${allEliminatedNumbers.length} dezenas. Libere ao menos ${needRestore} dezena(s) vermelha(s) no quadro acima para completar ${genDozensCount} dezenas.`,
+        true
+      );
+      return;
+    }
+
+    const missingCount = genDozensCount - allChosenNumbers.length;
+    const rawItems = generateCustomUserPalpites({
+      lotteryType: genLotteryType,
+      dozensCount: genDozensCount,
+      gamesCount: 1,
+      useFavorites: false,
+      favoriteNumbers: [],
+      fixedNumbers: allChosenNumbers,
+      excludedNumbers: allEliminatedNumbers,
+      hotPercentage: genHotPercentage,
+      isPureRandom: genMixPreset === 'PURE_RANDOM',
+      stats: lotteryStats,
+    });
+
+    if (!rawItems[0]) return;
+
+    const lockedSet = new Set(allChosenNumbers);
+    const availablePool = Array.from({ length: cfg.totalPoolNumbers }, (_, i) => i + 1).filter(
+      (n) => !allEliminatedNumbers.includes(n) && !lockedSet.has(n)
+    );
+
+    const completedNums = [...rawItems[0].numbers];
+    if (genBalanceParity) {
+      const evens = completedNums.filter((n) => n % 2 === 0).length;
+      const targetEvenMin = Math.max(1, Math.floor(genDozensCount * 0.33));
+      const targetEvenMax = Math.min(genDozensCount - 1, Math.ceil(genDozensCount * 0.67));
+      if (evens < targetEvenMin || evens > targetEvenMax) {
+        const needEven = evens < targetEvenMin;
+        const replaceableIdx = completedNums.findIndex(
+          (n) => !lockedSet.has(n) && (needEven ? n % 2 !== 0 : n % 2 === 0)
+        );
+        const candidate = availablePool.find(
+          (n) => !completedNums.includes(n) && (needEven ? n % 2 === 0 : n % 2 !== 0)
+        );
+        if (replaceableIdx !== -1 && candidate !== undefined) {
+          completedNums[replaceableIdx] = candidate;
+          completedNums.sort((a, b) => a - b);
+        }
+      }
+    }
+
+    const step1AndFavSet = new Set([
+      ...genStep1Fixed,
+      ...genSelectedFavNumbers.filter((n) => !allEliminatedNumbers.includes(n)),
+    ]);
+    const extraToFix = completedNums.filter((n) => !step1AndFavSet.has(n));
+    setGenFixedNumbers(extraToFix.sort((a, b) => a - b));
+    setLastSavedBoardSig(null);
+    onNotify?.(
+      `${missingCount} dezena(s) restante(s) completadas no volante! Revise no quadro ou salve em Meus Jogos.`
+    );
+  };
+
+  const handleSaveFinalBoardDirect = async (selectedNumbers: number[]) => {
+    const cfg = LOTTERY_CONFIGS[genLotteryType];
+    if (savingDirectBoardGame) return;
+    if (selectedNumbers.length !== genDozensCount) {
+      onNotify?.(
+        `Marque exatamente ${genDozensCount} dezenas (ou clique em Completar) para salvar este jogo.`,
+        true
+      );
+      return;
+    }
+
+    setSavingDirectBoardGame(true);
+    try {
+      const sorted = [...selectedNumbers].sort((a, b) => a - b);
+      const pInfo = cfg.priceTable[sorted.length] || cfg.priceTable[cfg.minNumbers];
+      const cost = pInfo?.price ?? cfg.baseSimpleBetPrice;
+      const contestNum =
+        lotteryStats.nextContest?.contestNumber ||
+        lotteryStats.latestContest?.contestNumber ||
+        'Atual';
+      const modName = getModalityDisplayName(genLotteryType, genContestMode);
+
+      const newEff: EffectiveGame = {
+        id: createUuidV4(),
+        label: `Jogo ${modName} (${sorted.length} DZ)`,
+        lotteryType: genLotteryType,
+        contestMode: genContestMode,
+        numbers: sorted,
+        cost,
+        status: 'ELABORADO',
+        contestNumber: contestNum,
+        createdAt: new Date().toISOString(),
+      };
+
+      const saved = await onAddEffectiveGames([newEff]);
+      if (!saved) return;
+
+      const sig = `${genLotteryType}:${sorted.join('-')}`;
+      setLastSavedBoardSig(sig);
+      onNotify?.(
+        `Jogo da ${modName} (${sorted.length} DZ) salvo no banco de dados em Meus Jogos!`
+      );
+    } finally {
+      setSavingDirectBoardGame(false);
+    }
   };
 
   const handleSaveEffectiveToFavorites = async (game: EffectiveGame, idx?: number) => {
@@ -686,27 +928,34 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
       return;
     }
     const newEntry: FavoriteGame = {
-      id: `fav_eff_${Date.now().toString(36)}_${game.id}`,
+      id: createUuidV4(),
       label: game.label || `Jogo ${LOTTERY_CONFIGS[game.lotteryType].name}${idx !== undefined ? ` #${idx + 1}` : ''}`,
       lotteryType: game.lotteryType,
       numbers: game.numbers,
       createdAt: new Date().toISOString(),
     };
-    await onUpdateUser({ favoriteGames: [newEntry, ...userFavoriteGames] });
-    onNotify?.('Jogo salvo em Meus Jogos Favoritos!');
+    const saved = await onUpdateUser({ favoriteGames: [newEntry, ...userFavoriteGames] });
+    if (saved) {
+      onNotify?.('Jogo salvo em Meus Jogos Favoritos!');
+    }
   };
 
-  const handleSendEffectiveToPool = async (game: EffectiveGame) => {
-    await onCreateSuggestion({
+  const handleSendEffectiveToPool = async (game: EffectiveGame): Promise<boolean> => {
+    const saved = await onCreateSuggestion({
       numbers: game.numbers,
       rationale: `Jogo Realizado (${game.label || LOTTERY_CONFIGS[game.lotteryType].name})`,
     });
-    onNotify?.('Jogo enviado para o Bolão com sucesso!');
+    if (saved) {
+      onNotify?.('Jogo enviado para o Bolão com sucesso!');
+    }
+    return saved;
   };
 
   const handleShareGameToPool = async (game: EffectiveGame) => {
-    await handleSendEffectiveToPool(game);
-    setShareGameModal(null);
+    const saved = await handleSendEffectiveToPool(game);
+    if (saved) {
+      setShareGameModal(null);
+    }
   };
 
   const handleShareGameWhatsApp = (game: EffectiveGame) => {
@@ -864,55 +1113,85 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
     return currentUser.effectiveGames || [];
   }, [currentUser.effectiveGames]);
 
-  const handleEfetivarPalpite = async (item: GeneratedPalpiteItem, idx: number) => {
+  const buildEffectiveGameFromPalpite = (item: GeneratedPalpiteItem): EffectiveGame => {
     const cfg = LOTTERY_CONFIGS[item.lotteryType];
     const pInfo = cfg.priceTable[item.numbers.length] || cfg.priceTable[cfg.minNumbers];
     const cost = item.cost || pInfo?.price || cfg.baseSimpleBetPrice;
-    const contestNum = lotteryStats.latestContest?.contestNumber || '2949';
+    const contestNum =
+      lotteryStats.nextContest?.contestNumber ||
+      lotteryStats.latestContest?.contestNumber ||
+      'Atual';
     const modName = getModalityDisplayName(item.lotteryType, genContestMode);
 
-    const newEff: EffectiveGame = {
-      id: `eff_${Date.now().toString(36)}_${idx}`,
+    return {
+      id: createUuidV4(),
       label: `Jogo ${modName} (${item.numbers.length} DZ)`,
       lotteryType: item.lotteryType,
       contestMode: genContestMode,
-      numbers: item.numbers,
+      numbers: [...item.numbers].sort((a, b) => a - b),
       cost,
       status: 'ELABORADO',
       contestNumber: contestNum,
       createdAt: new Date().toISOString(),
     };
+  };
 
-    const nextList = [newEff, ...userEffectiveGames];
-    if (!userFavoriteLotteries.includes(item.lotteryType)) {
-      await onUpdateUser({
-        effectiveGames: nextList,
-        favoriteLotteries: [...userFavoriteLotteries, item.lotteryType],
+  const handleEfetivarPalpite = async (item: GeneratedPalpiteItem, _idx: number) => {
+    if (savingPalpiteIds[item.id] || savingAllPalpites) return;
+    setSavingPalpiteIds((prev) => ({ ...prev, [item.id]: true }));
+    try {
+      const modName = getModalityDisplayName(item.lotteryType, genContestMode);
+      const newEff = buildEffectiveGameFromPalpite(item);
+      const saved = await onAddEffectiveGames([newEff]);
+      if (!saved) {
+        return;
+      }
+      // Remove da lista de rascunhos SOMENTE após confirmação real do Supabase
+      setGeneratedPalpites((prev) => prev.filter((p) => p.id !== item.id));
+      onNotify?.(`Jogo salvo no banco de dados em Elaborados (${modName})!`);
+    } finally {
+      setSavingPalpiteIds((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
       });
-    } else {
-      await onUpdateUser({ effectiveGames: nextList });
     }
-    // Remove o jogo da lista de Jogos Confeccionados assim que adicionado a Meus Jogos
-    setGeneratedPalpites((prev) => prev.filter((p) => p.id !== item.id));
-    onNotify?.(`Jogo adicionado em Elaborados (${modName})!`);
+  };
+
+  const handleEfetivarTodosPalpites = async (itemsToSave: GeneratedPalpiteItem[]) => {
+    if (itemsToSave.length === 0 || savingAllPalpites) return;
+    setSavingAllPalpites(true);
+    try {
+      const payload = itemsToSave.map((item) => buildEffectiveGameFromPalpite(item));
+      const saved = await onAddEffectiveGames(payload);
+      if (!saved) {
+        return;
+      }
+      const savedDraftIds = new Set(itemsToSave.map((i) => i.id));
+      setGeneratedPalpites((prev) => prev.filter((p) => !savedDraftIds.has(p.id)));
+      const modName = getModalityDisplayName(itemsToSave[0].lotteryType, genContestMode);
+      onNotify?.(
+        `${itemsToSave.length} jogo(s) salvos no banco de dados em Meus Jogos (${modName})!`
+      );
+    } finally {
+      setSavingAllPalpites(false);
+    }
   };
 
   const handleSetEffectiveStatus = async (
     gameId: string,
     nextStatus: EffectiveGameStatus
   ) => {
-    const nextList: EffectiveGame[] = userEffectiveGames.map((g) =>
-      g.id === gameId ? { ...g, status: nextStatus } : g
-    );
-    await onUpdateUser({ effectiveGames: nextList });
+    const saved = await onUpdateEffectiveGame(gameId, { status: nextStatus });
+    if (!saved) return;
     if (reanalyzingGameId === gameId) {
       setReanalyzingGameId(null);
       setReanalyzeNumbers([]);
     }
     const statusLabels: Record<EffectiveGameStatus, string> = {
       ELABORADO: 'Movido para Elaborados para reanálise.',
-      A_FAZER: 'Jogo confirmado e movido para Confirmados!',
-      FEITO: 'Jogo marcado como Realizado (Registrado)!',
+      A_FAZER: 'Jogo confirmado e salvo em Confirmados!',
+      FEITO: 'Jogo marcado e salvo como Realizado (Registrado)!',
     };
     onNotify?.(statusLabels[nextStatus]);
   };
@@ -922,27 +1201,23 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
     const sorted = [...updatedNumbers].sort((a, b) => a - b);
     if (sorted.length < cfg.minNumbers || sorted.length > cfg.maxNumbers) {
       onNotify?.(
-        `Selecione entre ${cfg.minNumbers} e ${cfg.maxNumbers} dezenas para ${cfg.name}.`
+        `Selecione entre ${cfg.minNumbers} e ${cfg.maxNumbers} dezenas para ${cfg.name}.`,
+        true
       );
       return;
     }
     const pInfo = cfg.priceTable[sorted.length] || cfg.priceTable[cfg.minNumbers];
     const newCost = pInfo?.price ?? game.cost;
     const modName = getModalityDisplayName(game.lotteryType, game.contestMode || 'REGULAR');
-    const nextList = userEffectiveGames.map((g) =>
-      g.id === game.id
-        ? {
-            ...g,
-            numbers: sorted,
-            cost: newCost,
-            label: `Jogo ${modName} (${sorted.length} DZ)`,
-          }
-        : g
-    );
-    await onUpdateUser({ effectiveGames: nextList });
+    const saved = await onUpdateEffectiveGame(game.id, {
+      numbers: sorted,
+      cost: newCost,
+      label: `Jogo ${modName} (${sorted.length} DZ)`,
+    });
+    if (!saved) return;
     setReanalyzingGameId(null);
     setReanalyzeNumbers([]);
-    onNotify?.('Dezenas reanalisadas e atualizadas com sucesso!');
+    onNotify?.('Dezenas reanalisadas e salvas no banco de dados!');
   };
 
   const handleToggleEffectiveStatus = async (gameId: string) => {
@@ -954,8 +1229,8 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
   };
 
   const handleDeleteEffectiveGame = async (gameId: string) => {
-    const nextList = userEffectiveGames.filter((g) => g.id !== gameId);
-    await onUpdateUser({ effectiveGames: nextList });
+    const saved = await onDeleteEffectiveGame(gameId);
+    if (!saved) return;
     if (reanalyzingGameId === gameId) {
       setReanalyzingGameId(null);
       setReanalyzeNumbers([]);
@@ -1001,7 +1276,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
     e.preventDefault();
     setSavingProfile(true);
     try {
-      await onUpdateUser({
+      const saved = await onUpdateUser({
         name: editName,
         username: editUsername,
         whatsapp: editWhatsapp,
@@ -1011,7 +1286,9 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
         cpf: editCpf,
         pixKey: editPixKey,
       });
-      setActiveSection(null);
+      if (saved) {
+        setActiveSection(null);
+      }
     } finally {
       setSavingProfile(false);
     }
@@ -2230,7 +2507,9 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                               setGenFixedNumbers([]);
                               setGenExcludedNumbers([]);
                               setGenStep3Pending([]);
+                              setLastSavedBoardSig(null);
                               setGenSwipeStep(0);
+                              setGenWorkspaceTab('GERADOR');
                               setIsGeneratorToolOpen(true);
                             }}
                             className={`group relative w-48 h-48 rounded-[12px] overflow-hidden border-2 text-white shadow-md hover:shadow-xl active:scale-[0.98] transition-all flex flex-col items-center justify-between p-4 cursor-pointer ${createGameCardColorByLottery[activeLt]}`}
@@ -2435,73 +2714,179 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                           'Toque nas suas dezenas favoritas cadastradas para incluí-las nesta aposta.',
                           'Escolha dezenas avulsas na grade para o jogo ou deixe o gerador completar.',
                           'Defina a proporção de dezenas quentes/frias e o equilíbrio de pares/ímpares.',
-                          'Selecione quantas dezenas por volante e a quantidade de palpites a gerar.',
                         ];
+                        const phaseShortLabels = ['Sorteios', 'Favoritas', 'Grade', 'Perfil'];
                         const currentStepInstruction =
-                          stepInstructions[genSwipeStep] || stepInstructions[0];
+                          stepInstructions[Math.min(genSwipeStep, 3)] || stepInstructions[0];
+                        const hasAnySelectionOrExclusion =
+                          genStep1Fixed.length > 0 ||
+                          genStep1Excluded.length > 0 ||
+                          genSelectedFavNumbers.length > 0 ||
+                          genFixedNumbers.length > 0 ||
+                          genExcludedNumbers.length > 0;
+
+                        const handleResetAllChoices = () => {
+                          setGenStep1Fixed([]);
+                          setGenStep1Excluded([]);
+                          setGenStep1Pending([]);
+                          setGenSelectedFavNumbers([]);
+                          setGenFixedNumbers([]);
+                          setGenExcludedNumbers([]);
+                          setGenStep3Pending([]);
+                          setLastSavedBoardSig(null);
+                          try {
+                            localStorage.removeItem('bvmega_gen_cache_' + genLotteryType);
+                          } catch {}
+                        };
 
                         return (
-                          <div className="space-y-3.5">
-                            {/* Cabeçalho de Instrução da Ferramenta (Sticky & Fullwidth) */}
-                            <div className="sticky top-[126px] z-10 -mx-4 px-4 py-2.5 bg-white border-b border-[#E2E8F0] shadow-xs">
-                              <div className="flex items-center justify-between gap-3">
-                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                  <div
-                                    className="w-7 h-7 rounded-[5px] flex items-center justify-center shrink-0"
-                                    style={{
-                                      backgroundColor: `${cfg.accentColor}18`,
-                                      color: cfg.accentColor,
-                                    }}
+                          <div className="space-y-3">
+                            {/* BARRA DE ABAS FIXA: ESQUERDA (GERADOR DE JOGOS) | DIREITA (QUADRO DE DEZENAS) */}
+                            <div
+                              role="tablist"
+                              aria-label="Etapas de criação de jogos"
+                              className="sticky top-[126px] z-10 -mx-4 bg-white border-b border-[#E2E8F0] shadow-xs grid grid-cols-2"
+                            >
+                              <button
+                                type="button"
+                                role="tab"
+                                aria-selected={genWorkspaceTab === 'GERADOR'}
+                                onClick={() => setGenWorkspaceTab('GERADOR')}
+                                className={`relative min-h-[46px] px-2.5 flex items-center justify-center gap-1.5 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                                  genWorkspaceTab === 'GERADOR'
+                                    ? 'text-[#0F172A] bg-[#F8FAFC]'
+                                    : 'text-[#64748B] hover:text-[#334155] bg-white'
+                                }`}
+                              >
+                                <Sparkles
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={
+                                    genWorkspaceTab === 'GERADOR'
+                                      ? { color: cfg.accentColor }
+                                      : undefined
+                                  }
+                                />
+                                <span>Gerador de Jogos</span>
+                                <span className="font-mono-tabular text-[10px] font-bold text-[#64748B]">
+                                  {Math.min(genSwipeStep, 3) + 1}/4
+                                </span>
+                                {genWorkspaceTab === 'GERADOR' && (
+                                  <span
+                                    aria-hidden="true"
+                                    style={{ backgroundColor: cfg.accentColor }}
+                                    className="absolute bottom-0 left-0 right-0 h-[3px]"
+                                  />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                role="tab"
+                                aria-selected={genWorkspaceTab === 'QUADRO'}
+                                onClick={handleGoToQuadroDeDezenas}
+                                className={`relative min-h-[46px] px-2.5 flex items-center justify-center gap-1.5 text-xs font-extrabold border-l border-[#E2E8F0] transition-colors cursor-pointer whitespace-nowrap ${
+                                  genWorkspaceTab === 'QUADRO'
+                                    ? 'text-[#0F172A] bg-[#F8FAFC]'
+                                    : 'text-[#64748B] hover:text-[#334155] bg-white'
+                                }`}
+                              >
+                                <LayoutGrid
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={
+                                    genWorkspaceTab === 'QUADRO'
+                                      ? { color: cfg.accentColor }
+                                      : undefined
+                                  }
+                                />
+                                <span>Quadro de Dezenas</span>
+                                {(allChosenNumbers.length > 0 || allEliminatedNumbers.length > 0) && (
+                                  <span
+                                    className={`font-mono-tabular text-[10px] font-extrabold ${
+                                      allChosenNumbers.length === genDozensCount
+                                        ? 'text-[#008B47]'
+                                        : 'text-[#475569]'
+                                    }`}
                                   >
-                                    <Sparkles className="w-3.5 h-3.5" />
+                                    {allChosenNumbers.length}/{genDozensCount}
+                                  </span>
+                                )}
+                                {genWorkspaceTab === 'QUADRO' && (
+                                  <span
+                                    aria-hidden="true"
+                                    style={{ backgroundColor: cfg.accentColor }}
+                                    className="absolute bottom-0 left-0 right-0 h-[3px]"
+                                  />
+                                )}
+                              </button>
+                            </div>
+
+                            {/* =============================================================== */}
+                            {/* ABA DA ESQUERDA: GERADOR DE JOGOS (4 FASES + TABELA ESTATÍSTICA) */}
+                            {/* =============================================================== */}
+                            {genWorkspaceTab === 'GERADOR' && (
+                              <div role="tabpanel" className="space-y-3">
+                                {/* Barra de progresso das 4 fases + instrução contextual */}
+                                <div className="space-y-2 pt-0.5">
+                                  <div className="grid grid-cols-4 gap-1.5">
+                                    {phaseShortLabels.map((label, idx) => {
+                                      const isActivePhase = genSwipeStep === idx;
+                                      const isCompletedPhase = genSwipeStep > idx;
+                                      return (
+                                        <button
+                                          key={label}
+                                          type="button"
+                                          onClick={() => scrollToSwipeStep(idx)}
+                                          style={
+                                            isActivePhase
+                                              ? { backgroundColor: cfg.accentColor }
+                                              : undefined
+                                          }
+                                          className={`h-8 px-1.5 rounded-[5px] text-[11px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                                            isActivePhase
+                                              ? 'text-white shadow-2xs'
+                                              : isCompletedPhase
+                                                ? 'bg-[#E2E8F0] text-[#1E293B]'
+                                                : 'bg-white border border-[#E2E8F0] text-[#64748B]'
+                                          }`}
+                                        >
+                                          <span className="font-mono-tabular text-[10px]">
+                                            {idx + 1}.
+                                          </span>
+                                          <span>{label}</span>
+                                        </button>
+                                      );
+                                    })}
                                   </div>
-                                  <div className="min-w-0 flex-1">
-                                    <p className="text-xs font-semibold text-[#1E293B] leading-snug">
+
+                                  <div className="flex items-center justify-between gap-2 px-0.5">
+                                    <p className="text-[11px] font-semibold text-[#475569] leading-snug">
                                       {currentStepInstruction}
                                     </p>
+                                    {hasAnySelectionOrExclusion && (
+                                      <button
+                                        type="button"
+                                        onClick={handleResetAllChoices}
+                                        className="text-[11px] font-bold text-[#DC2626] hover:underline shrink-0 cursor-pointer whitespace-nowrap"
+                                      >
+                                        Zerar
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
 
-                                {(genStep1Fixed.length > 0 ||
-                                  genStep1Excluded.length > 0 ||
-                                  genSelectedFavNumbers.length > 0 ||
-                                  genFixedNumbers.length > 0 ||
-                                  genExcludedNumbers.length > 0) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setGenStep1Fixed([]);
-                                      setGenStep1Excluded([]);
-                                      setGenStep1Pending([]);
-                                      setGenSelectedFavNumbers([]);
-                                      setGenFixedNumbers([]);
-                                      setGenExcludedNumbers([]);
-                                      setGenStep3Pending([]);
-                                      try {
-                                        localStorage.removeItem('bvmega_gen_cache_' + genLotteryType);
-                                      } catch {}
-                                    }}
-                                    className="text-[10px] font-bold text-[#DC2626] hover:underline shrink-0 cursor-pointer"
-                                  >
-                                    Zerar
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* CARROSSEL SWIPE HORIZONTAL (5 CARDS DE PERGUNTAS PASSO A PASSO) */}
-                            <div
-                              ref={swipeContainerRef}
-                              onScroll={(e) => {
-                                const el = e.currentTarget;
-                                if (!el.clientWidth) return;
-                                const idx = Math.round(el.scrollLeft / el.clientWidth);
-                                if (idx >= 0 && idx <= 4 && idx !== genSwipeStep) {
-                                  setGenSwipeStep(idx);
-                                }
-                              }}
-                              className="flex items-start overflow-x-auto snap-x snap-mandatory gap-3 pb-1 scroll-smooth"
-                            >
+                                {/* CARROSSEL SWIPE HORIZONTAL (4 FASES DO GERADOR DE JOGOS) */}
+                                <div
+                                  ref={swipeContainerRef}
+                                  onScroll={(e) => {
+                                    const el = e.currentTarget;
+                                    if (!el.clientWidth) return;
+                                    const idx = Math.round(el.scrollLeft / el.clientWidth);
+                                    if (idx >= 0 && idx <= 3 && idx !== genSwipeStep) {
+                                      setGenSwipeStep(idx);
+                                    }
+                                  }}
+                                  className="flex items-start overflow-x-auto snap-x snap-mandatory gap-3 pb-1 scroll-smooth"
+                                >
                               {/* ============================================================= */}
                               {/* PASSO 1: ÚLTIMOS 3 SORTEIOS (REAPROVEITAR OU EXCLUIR)         */}
                               {/* ============================================================= */}
@@ -3145,194 +3530,508 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => scrollToSwipeStep(4)}
+                                    onClick={handleGoToQuadroDeDezenas}
                                     style={{ backgroundColor: cfg.accentColor }}
-                                    className="h-8 px-3.5 rounded-[5px] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                    className="h-9 px-3.5 rounded-[5px] text-white text-[11px] font-extrabold flex items-center gap-1 shadow-2xs cursor-pointer whitespace-nowrap"
                                   >
-                                    <span>Próximo: Confeccionar</span>
+                                    <span>Ir para Quadro de Dezenas</span>
                                     <ChevronRight className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
                               </section>
+                                </div>
 
-                              {/* ============================================================= */}
-                              {/* PASSO 5: QUANTIDADE E BOTÃO GERAR JOGOS                       */}
-                              {/* ============================================================= */}
-                              <section className="w-full shrink-0 snap-center caixa-card p-4 flex flex-col justify-between space-y-3">
-                                <div className="space-y-3">
-                                  <div>
-                                    <h3 className="text-xs font-extrabold text-[#1E293B] mt-0.5">
-                                      Quantas dezenas e quantos jogos deseja confeccionar?
-                                    </h3>
-                                  </div>
+                                {/* SEÇÃO E TABELA: MAIS REPETIDAS & MAIS ATRASADAS (ÚLTIMOS 3 OU 5 CONCURSOS) */}
+                                <DelayedRepeatedTable
+                                  stats={lotteryStats}
+                                  windowSize={genRecentWindow}
+                                  onChangeWindowSize={setGenRecentWindow}
+                                  selectedNumbers={allChosenNumbers}
+                                  pendingNumbers={genStep1Pending}
+                                  excludedNumbers={allEliminatedNumbers}
+                                  onToggleNumber={(num) => {
+                                    if (allChosenSet.has(num)) {
+                                      setGenStep1Fixed((prev) => prev.filter((n) => n !== num));
+                                      setGenFixedNumbers((prev) => prev.filter((n) => n !== num));
+                                      setGenSelectedFavNumbers((prev) => prev.filter((n) => n !== num));
+                                    } else {
+                                      setGenStep1Excluded((prev) => prev.filter((n) => n !== num));
+                                      setGenExcludedNumbers((prev) => prev.filter((n) => n !== num));
+                                      setGenFixedNumbers((prev) => {
+                                        if (prev.includes(num)) return prev;
+                                        const maxFixed = Math.max(1, genDozensCount);
+                                        if (allChosenNumbers.length >= maxFixed) {
+                                          onNotify?.(
+                                            `Limite de ${maxFixed} dezenas escolhidas atingido.`
+                                          );
+                                          return prev;
+                                        }
+                                        return [...prev, num].sort((a, b) => a - b);
+                                      });
+                                    }
+                                  }}
+                                  onQuickSelectRepeated={(nums) => {
+                                    const limit = Math.min(nums.length, genDozensCount);
+                                    const picked = nums.slice(0, limit);
+                                    setGenStep1Excluded((prev) =>
+                                      prev.filter((n) => !picked.includes(n))
+                                    );
+                                    setGenExcludedNumbers((prev) =>
+                                      prev.filter((n) => !picked.includes(n))
+                                    );
+                                    setGenFixedNumbers((prev) =>
+                                      Array.from(new Set([...prev, ...picked]))
+                                        .slice(0, genDozensCount)
+                                        .sort((a, b) => a - b)
+                                    );
+                                    onNotify?.(
+                                      `${picked.length} dezenas mais repetidas (últimos ${genRecentWindow} conc.) incluídas na elaboração!`
+                                    );
+                                  }}
+                                  onQuickSelectDelayed={(nums) => {
+                                    const limit = Math.min(nums.length, genDozensCount);
+                                    const picked = nums.slice(0, limit);
+                                    setGenStep1Excluded((prev) =>
+                                      prev.filter((n) => !picked.includes(n))
+                                    );
+                                    setGenExcludedNumbers((prev) =>
+                                      prev.filter((n) => !picked.includes(n))
+                                    );
+                                    setGenFixedNumbers((prev) =>
+                                      Array.from(new Set([...prev, ...picked]))
+                                        .slice(0, genDozensCount)
+                                        .sort((a, b) => a - b)
+                                    );
+                                    onNotify?.(
+                                      `${picked.length} dezenas mais atrasadas incluídas na elaboração!`
+                                    );
+                                  }}
+                                />
+                              </div>
+                            )}
 
-                                  <div className="grid grid-cols-2 gap-3 pt-1">
-                                    <div>
-                                      <label className="block text-[11px] font-semibold text-[#333E48] mb-1">
-                                        Dezenas por Jogo:
-                                      </label>
-                                      <select
-                                        value={genDozensCount}
-                                        onChange={(e) => setGenDozensCount(Number(e.target.value))}
-                                        className="caixa-input font-mono-tabular font-bold"
+                            {/* =============================================================== */}
+                            {/* ABA DA DIREITA: QUADRO DE DEZENAS (VOLANTE GERAL INTERATIVO)    */}
+                            {/* =============================================================== */}
+                            {genWorkspaceTab === 'QUADRO' &&
+                              (() => {
+                                const allPoolNumbers = Array.from(
+                                  { length: cfg.totalPoolNumbers },
+                                  (_, i) => i + 1
+                                );
+                                const availableCount =
+                                  cfg.totalPoolNumbers -
+                                  allChosenNumbers.length -
+                                  allEliminatedNumbers.length;
+                                const missingCount = Math.max(
+                                  0,
+                                  genDozensCount - allChosenNumbers.length
+                                );
+                                const excessCount = Math.max(
+                                  0,
+                                  allChosenNumbers.length - genDozensCount
+                                );
+                                const isExactComplete =
+                                  allChosenNumbers.length === genDozensCount;
+                                const currentPriceInfo =
+                                  cfg.priceTable[genDozensCount] ||
+                                  cfg.priceTable[cfg.minNumbers];
+                                const currentBoardSig = `${genLotteryType}:${allChosenNumbers.join('-')}`;
+                                const isBoardAlreadySaved =
+                                  isExactComplete && lastSavedBoardSig === currentBoardSig;
+
+                                // Grade fiel ao volante físico da Caixa (5x5 na Lotofácil, 7 col Dia de Sorte, 10 col demais)
+                                const gridColsClass =
+                                  cfg.totalPoolNumbers <= 25
+                                    ? 'grid-cols-5 gap-2'
+                                    : cfg.totalPoolNumbers <= 35
+                                      ? 'grid-cols-7 gap-1.5'
+                                      : cfg.totalPoolNumbers <= 50
+                                        ? 'grid-cols-7 gap-1.5'
+                                        : 'grid-cols-10 gap-1';
+
+                                const tileHeightClass =
+                                  cfg.totalPoolNumbers <= 25
+                                    ? 'h-11 text-sm rounded-[8px]'
+                                    : cfg.totalPoolNumbers <= 50
+                                      ? 'h-9 text-xs rounded-[6px]'
+                                      : 'h-8 text-[11px] rounded-[5px]';
+
+                                return (
+                                  <div role="tabpanel" className="space-y-3">
+                                    <div className="flex items-center justify-between gap-2 px-0.5 pt-0.5">
+                                      <p className="text-[11px] font-semibold text-[#475569] leading-snug">
+                                        Revise as dezenas marcadas e excluídas no volante, desfaça alterações, complete ou gere jogos.
+                                      </p>
+                                      {hasAnySelectionOrExclusion && (
+                                        <button
+                                          type="button"
+                                          onClick={handleResetAllChoices}
+                                          className="text-[11px] font-bold text-[#DC2626] hover:underline shrink-0 cursor-pointer whitespace-nowrap"
+                                        >
+                                          Zerar
+                                        </button>
+                                      )}
+                                    </div>
+
+                                    <section className="w-full caixa-card p-4 flex flex-col justify-between space-y-3.5">
+                                      <div className="space-y-3">
+                                        {/* Cabeçalho do Volante + Seletor de Dezenas por Jogo */}
+                                        <div className="flex items-start justify-between gap-2">
+                                          <div className="min-w-0">
+                                            <h3 className="text-xs font-extrabold text-[#1E293B]">
+                                              Quadro de Dezenas — {cfg.name} ({cfg.totalPoolNumbers} dezenas)
+                                            </h3>
+                                          <p className="text-[11px] text-[#5F6C7B] mt-0.5 font-mono-tabular">
+                                            <strong className="text-[#008B47]">
+                                              {allChosenNumbers.length}/{genDozensCount}
+                                            </strong>{' '}
+                                            marcadas ·{' '}
+                                            <strong className="text-[#DC2626]">
+                                              {allEliminatedNumbers.length}
+                                            </strong>{' '}
+                                            excluídas · {Math.max(0, availableCount)} livres
+                                          </p>
+                                        </div>
+                                        <div className="text-right shrink-0">
+                                          <span className="block font-mono-tabular text-xs font-extrabold text-[#008B47]">
+                                            {formatCurrencyBRL(
+                                              currentPriceInfo?.price ?? cfg.baseSimpleBetPrice
+                                            )}
+                                          </span>
+                                          <span className="block text-[10px] text-[#64748B]">
+                                            por volante
+                                          </span>
+                                        </div>
+                                      </div>
+
+                                      {/* Seletor de Dezenas por Jogo + Modo do Toque (Selecionar vs Excluir) */}
+                                      <div className="grid grid-cols-2 gap-2 items-end">
+                                        <div>
+                                          <label className="block text-[10px] font-semibold text-[#475569] mb-1">
+                                            Dezenas no Volante:
+                                          </label>
+                                          <select
+                                            value={genDozensCount}
+                                            onChange={(e) => {
+                                              setGenDozensCount(Number(e.target.value));
+                                              setLastSavedBoardSig(null);
+                                            }}
+                                            className="caixa-input h-9 text-xs font-mono-tabular font-bold"
+                                          >
+                                            {Object.keys(cfg.priceTable).map((dStr) => {
+                                              const d = Number(dStr);
+                                              const pInfo = cfg.priceTable[d];
+                                              return (
+                                                <option key={d} value={d}>
+                                                  {d} DZ ({formatCurrencyBRL(pInfo.price)})
+                                                </option>
+                                              );
+                                            })}
+                                          </select>
+                                        </div>
+
+                                        <div>
+                                          <span className="block text-[10px] font-semibold text-[#475569] mb-1">
+                                            Ação ao tocar na grade:
+                                          </span>
+                                          <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[6px] bg-[#F1F5F9] border border-[#E2E8F0] h-9">
+                                            <button
+                                              type="button"
+                                              onClick={() => setGenBoardMode('SELECT')}
+                                              className={`rounded-[4px] text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                                                genBoardMode === 'SELECT'
+                                                  ? 'bg-[#008B47] text-white shadow-2xs'
+                                                  : 'text-[#475569] hover:text-[#1E293B]'
+                                              }`}
+                                            >
+                                              Selecionar
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setGenBoardMode('EXCLUDE')}
+                                              className={`rounded-[4px] text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                                                genBoardMode === 'EXCLUDE'
+                                                  ? 'bg-[#DC2626] text-white shadow-2xs'
+                                                  : 'text-[#475569] hover:text-[#1E293B]'
+                                              }`}
+                                            >
+                                              Excluir
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      {/* Instrução contextual + atalhos de limpeza rápida */}
+                                      <div className="flex items-center justify-between gap-2 text-[10px] text-[#5F6C7B]">
+                                        <span>
+                                          {genBoardMode === 'SELECT'
+                                            ? 'Toque para marcar verde, desmarcar verde ou liberar excluída.'
+                                            : 'Toque para excluir (vermelho) ou restaurar uma dezena excluída.'}
+                                        </span>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                          {allChosenNumbers.length > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setGenStep1Fixed([]);
+                                                setGenFixedNumbers([]);
+                                                setGenSelectedFavNumbers([]);
+                                                setLastSavedBoardSig(null);
+                                              }}
+                                              className="font-bold text-[#005CA9] hover:underline cursor-pointer whitespace-nowrap"
+                                            >
+                                              Limpar verdes
+                                            </button>
+                                          )}
+                                          {allEliminatedNumbers.length > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setGenStep1Excluded([]);
+                                                setGenExcludedNumbers([]);
+                                                setLastSavedBoardSig(null);
+                                              }}
+                                              className="font-bold text-[#DC2626] hover:underline cursor-pointer whitespace-nowrap"
+                                            >
+                                              Restaurar excluídas
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      {/* QUADRO GERAL DE TODAS AS DEZENAS (ESTILO VOLANTE LOTERIAS CAIXA) */}
+                                      <div
+                                        role="group"
+                                        aria-label={`Volante geral da ${cfg.name}`}
+                                        className={`grid ${gridColsClass} pt-0.5`}
                                       >
-                                        {Object.keys(cfg.priceTable).map((dStr) => {
-                                          const d = Number(dStr);
-                                          const pInfo = cfg.priceTable[d];
+                                        {allPoolNumbers.map((num) => {
+                                          const isChosen = allChosenSet.has(num);
+                                          const isEliminated = allEliminatedSet.has(num);
+
+                                          let tileClass =
+                                            'bg-white text-[#1E293B] border border-[#CBD5E1] hover:border-[#008B47] hover:bg-[#F0FDF4]';
+                                          let tileAriaLabel = `Dezena ${String(num).padStart(2, '0')} disponível`;
+
+                                          if (isChosen) {
+                                            tileClass =
+                                              'bg-[#008B47] text-white border border-[#006835] shadow-2xs ring-1 ring-[#008B47]/30';
+                                            tileAriaLabel = `Dezena ${String(num).padStart(2, '0')} selecionada — toque para desmarcar`;
+                                          } else if (isEliminated) {
+                                            tileClass =
+                                              'bg-[#FEF2F2] text-[#DC2626] border border-[#FCA5A5]';
+                                            tileAriaLabel = `Dezena ${String(num).padStart(2, '0')} excluída — toque para desfazer exclusão`;
+                                          }
+
                                           return (
-                                            <option key={d} value={d}>
-                                              {d} dezenas ({formatCurrencyBRL(pInfo.price)})
-                                            </option>
+                                            <button
+                                              key={num}
+                                              type="button"
+                                              aria-pressed={isChosen}
+                                              aria-label={tileAriaLabel}
+                                              title={tileAriaLabel}
+                                              onClick={() =>
+                                                handleToggleFinalBoardNumber(
+                                                  num,
+                                                  allChosenSet,
+                                                  allEliminatedSet
+                                                )
+                                              }
+                                              className={`relative font-mono-tabular font-extrabold flex items-center justify-center transition-transform active:scale-95 cursor-pointer select-none ${tileHeightClass} ${tileClass}`}
+                                            >
+                                              <span className={isEliminated ? 'line-through opacity-85' : ''}>
+                                                {String(num).padStart(2, '0')}
+                                              </span>
+                                              {isEliminated && (
+                                                <span
+                                                  aria-hidden="true"
+                                                  className="absolute top-0.5 right-1 text-[9px] leading-none font-black text-[#DC2626]"
+                                                >
+                                                  ×
+                                                </span>
+                                              )}
+                                              {isChosen && (
+                                                <span
+                                                  aria-hidden="true"
+                                                  className="absolute top-0.5 right-1 text-[8px] leading-none font-black text-[#BBF7D0]"
+                                                >
+                                                  ✓
+                                                </span>
+                                              )}
+                                            </button>
                                           );
                                         })}
-                                      </select>
+                                      </div>
+
+                                      {/* Legenda limpa sem poluição */}
+                                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[#5F6C7B] pt-0.5">
+                                        <span className="inline-flex items-center gap-1">
+                                          <span className="w-2.5 h-2.5 rounded-[3px] bg-[#008B47] inline-block" />
+                                          <span>Selecionada (✓)</span>
+                                        </span>
+                                        <span className="inline-flex items-center gap-1">
+                                          <span className="w-2.5 h-2.5 rounded-[3px] bg-[#FEF2F2] border border-[#FCA5A5] inline-block" />
+                                          <span>Excluída (×)</span>
+                                        </span>
+                                        <span className="inline-flex items-center gap-1">
+                                          <span className="w-2.5 h-2.5 rounded-[3px] bg-white border border-[#CBD5E1] inline-block" />
+                                          <span>Livre</span>
+                                        </span>
+                                      </div>
+
+                                      {/* Aviso se marcou mais dezenas do que o tamanho selecionado */}
+                                      {excessCount > 0 && (
+                                        <div className="rounded-[6px] bg-[#FFFBEB] border border-[#FDE68A] px-3 py-2 text-[11px] font-semibold text-[#92400E]">
+                                          Você marcou {allChosenNumbers.length} dezenas, mas o volante está configurado para {genDozensCount}. Desmarque {excessCount} dezena(s) verde(s) acima ou aumente a quantidade de dezenas.
+                                        </div>
+                                      )}
+
+                                      {/* AÇÕES PRINCIPAIS DO VOLANTE INDIVIDUAL (LIVRE ESCOLHA OU COMPLETAR) */}
+                                      <div className="space-y-2 pt-1">
+                                        {missingCount > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleCompleteFinalBoard(
+                                                allChosenNumbers,
+                                                allEliminatedNumbers
+                                              )
+                                            }
+                                            className="w-full h-11 px-4 rounded-[6px] bg-[#0F172A] hover:bg-[#1E293B] text-white font-display font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                                          >
+                                            <Wand2 className="w-4 h-4" />
+                                            <span>
+                                              Completar as {missingCount}{' '}
+                                              {missingCount === 1
+                                                ? 'dezena restante'
+                                                : 'dezenas restantes'}{' '}
+                                              no volante
+                                            </span>
+                                          </button>
+                                        )}
+
+                                        {isExactComplete && (
+                                          <div className="space-y-2">
+                                            <button
+                                              type="button"
+                                              disabled={
+                                                savingDirectBoardGame || isBoardAlreadySaved
+                                              }
+                                              onClick={() =>
+                                                void handleSaveFinalBoardDirect(allChosenNumbers)
+                                              }
+                                              className="w-full h-11 px-4 rounded-[6px] bg-[#008B47] hover:bg-[#00743B] disabled:opacity-65 text-white font-display font-extrabold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
+                                            >
+                                              {isBoardAlreadySaved ? (
+                                                <>
+                                                  <CheckCircle2 className="w-4 h-4" />
+                                                  <span>Jogo salvo em Meus Jogos (Supabase)</span>
+                                                </>
+                                              ) : (
+                                                <>
+                                                  <Ticket className="w-4 h-4" />
+                                                  <span>
+                                                    {savingDirectBoardGame
+                                                      ? 'Salvando no banco de dados...'
+                                                      : `Salvar este Jogo em Meus Jogos (${genDozensCount} DZ · ${formatCurrencyBRL(
+                                                          currentPriceInfo?.price ??
+                                                            cfg.baseSimpleBetPrice
+                                                        )})`}
+                                                  </span>
+                                                </>
+                                              )}
+                                            </button>
+
+                                            {isBoardAlreadySaved && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setGenStep1Fixed([]);
+                                                  setGenFixedNumbers([]);
+                                                  setGenSelectedFavNumbers([]);
+                                                  setLastSavedBoardSig(null);
+                                                }}
+                                                className="w-full h-9 px-3 rounded-[5px] bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#1E293B] text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                              >
+                                                <RefreshCw className="w-3.5 h-3.5" />
+                                                <span>
+                                                  Limpar seleção verde p/ montar próximo jogo (mantém excluídas)
+                                                </span>
+                                              </button>
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+
+                                      {/* OPÇÃO SECUNDÁRIA: GERAR VÁRIOS JOGOS DE UMA VEZ USANDO O VOLANTE ATUAL */}
+                                      <div className="pt-3 border-t border-[#E2E8F0] space-y-2">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="text-[11px] font-bold text-[#334155]">
+                                            Ou gerar vários jogos de uma vez
+                                          </span>
+                                          <span className="text-[10px] text-[#64748B] font-mono-tabular">
+                                            {genMixPreset === 'PURE_RANDOM'
+                                              ? 'Aleatório'
+                                              : `${genHotPercentage}% Q / ${100 - genHotPercentage}% F`}
+                                          </span>
+                                        </div>
+
+                                        <div className="flex items-center gap-2">
+                                          <select
+                                            aria-label="Quantidade de jogos para gerar de uma vez"
+                                            value={genGamesCount}
+                                            onChange={(e) =>
+                                              setGenGamesCount(Number(e.target.value))
+                                            }
+                                            className="caixa-input h-10 w-36 shrink-0 text-xs font-mono-tabular font-bold"
+                                          >
+                                            {[1, 2, 3, 4, 5, 8, 10].map((cnt) => (
+                                              <option key={cnt} value={cnt}>
+                                                {cnt} {cnt === 1 ? 'jogo' : 'jogos'}
+                                              </option>
+                                            ))}
+                                          </select>
+
+                                          <button
+                                            type="button"
+                                            disabled={excessCount > 0}
+                                            onClick={handleExecuteGenerator}
+                                            style={{ backgroundColor: cfg.accentColor }}
+                                            className="flex-1 h-10 px-3 rounded-[6px] text-white font-display font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer whitespace-nowrap"
+                                          >
+                                            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                                            <span>
+                                              Gerar {genGamesCount}{' '}
+                                              {genGamesCount === 1 ? 'Jogo' : 'Jogos'}
+                                            </span>
+                                          </button>
+                                        </div>
+                                      </div>
                                     </div>
 
-                                    <div>
-                                      <label className="block text-[11px] font-semibold text-[#333E48] mb-1">
-                                        Quantos Jogos Gerar:
-                                      </label>
-                                      <select
-                                        value={genGamesCount}
-                                        onChange={(e) => setGenGamesCount(Number(e.target.value))}
-                                        className="caixa-input font-mono-tabular font-bold"
-                                      >
-                                        {[1, 2, 3, 5, 8, 10].map((cnt) => (
-                                          <option key={cnt} value={cnt}>
-                                            {cnt} {cnt === 1 ? 'jogo' : 'jogos de uma vez'}
-                                          </option>
-                                        ))}
-                                      </select>
-                                    </div>
+                                      <div className="pt-2 border-t border-[#EDF2F7] flex items-center justify-start">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleBackToGeradorTab(3)}
+                                          className="h-8 px-3 rounded-[5px] bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#334155] text-[11px] font-bold transition-colors cursor-pointer"
+                                        >
+                                          ← Voltar ao Gerador de Jogos
+                                        </button>
+                                      </div>
+                                    </section>
                                   </div>
-
-                                  {/* Resumo das Escolhas do Funil */}
-                                  <div className="p-2.5 rounded-[6px] bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] text-[#334155] space-y-1">
-                                    <div className="flex items-center justify-between">
-                                      <span>Dezenas já escolhidas/favoritas:</span>
-                                      <strong className="font-mono-tabular text-[#008B47]">
-                                        {allChosenNumbers.length} de {genDozensCount} DZ
-                                      </strong>
-                                    </div>
-                                    <div className="flex items-center justify-between">
-                                      <span>Dezenas descartadas no funil:</span>
-                                      <strong className="font-mono-tabular text-[#DC2626]">
-                                        {allEliminatedNumbers.length} excluídas
-                                      </strong>
-                                    </div>
-                                    <div className="flex items-center justify-between">
-                                      <span>Preenchimento das restantes:</span>
-                                      <strong className="text-[#005CA9]">
-                                        {genMixPreset === 'PURE_RANDOM'
-                                          ? 'Aleatório Livre'
-                                          : `${genHotPercentage}% Quentes / ${
-                                              100 - genHotPercentage
-                                            }% Frias`}
-                                      </strong>
-                                    </div>
-                                  </div>
-
-                                  <button
-                                    type="button"
-                                    onClick={handleExecuteGenerator}
-                                    style={{ backgroundColor: cfg.accentColor }}
-                                    className="w-full h-11 rounded-[6px] text-white font-display font-extrabold text-xs flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition-opacity cursor-pointer"
-                                  >
-                                    <Wand2 className="w-4 h-4" />
-                                    <span>
-                                      Gerar {genGamesCount}{' '}
-                                      {genGamesCount === 1 ? 'Jogo' : 'Jogos'} — {modalityTitle}
-                                    </span>
-                                  </button>
-                                </div>
-
-                                <div className="pt-2 border-t border-[#EDF2F7] flex items-center justify-start">
-                                  <button
-                                    type="button"
-                                    onClick={() => scrollToSwipeStep(3)}
-                                    className="h-8 px-3 rounded-[5px] bg-[#F1F5F9] text-[#334155] text-[11px] font-bold cursor-pointer"
-                                  >
-                                    ← Voltar para Quentes / Frias
-                                  </button>
-                                </div>
-                              </section>
-                            </div>
-
-                            {/* SEÇÃO E TABELA: MAIS REPETIDAS & MAIS ATRASADAS (ÚLTIMOS 3 OU 5 CONCURSOS) */}
-                            <DelayedRepeatedTable
-                              stats={lotteryStats}
-                              windowSize={genRecentWindow}
-                              onChangeWindowSize={setGenRecentWindow}
-                              selectedNumbers={allChosenNumbers}
-                              pendingNumbers={genStep1Pending}
-                              excludedNumbers={allEliminatedNumbers}
-                              onToggleNumber={(num) => {
-                                if (allChosenSet.has(num)) {
-                                  setGenStep1Fixed((prev) => prev.filter((n) => n !== num));
-                                  setGenFixedNumbers((prev) => prev.filter((n) => n !== num));
-                                  setGenSelectedFavNumbers((prev) => prev.filter((n) => n !== num));
-                                } else {
-                                  setGenStep1Excluded((prev) => prev.filter((n) => n !== num));
-                                  setGenExcludedNumbers((prev) => prev.filter((n) => n !== num));
-                                  setGenFixedNumbers((prev) => {
-                                    if (prev.includes(num)) return prev;
-                                    const maxFixed = Math.max(1, genDozensCount);
-                                    if (allChosenNumbers.length >= maxFixed) {
-                                      onNotify?.(
-                                        `Limite de ${maxFixed} dezenas escolhidas atingido.`
-                                      );
-                                      return prev;
-                                    }
-                                    return [...prev, num].sort((a, b) => a - b);
-                                  });
-                                }
-                              }}
-                              onQuickSelectRepeated={(nums) => {
-                                const limit = Math.min(nums.length, genDozensCount);
-                                const picked = nums.slice(0, limit);
-                                setGenStep1Excluded((prev) =>
-                                  prev.filter((n) => !picked.includes(n))
                                 );
-                                setGenExcludedNumbers((prev) =>
-                                  prev.filter((n) => !picked.includes(n))
-                                );
-                                setGenFixedNumbers((prev) =>
-                                  Array.from(new Set([...prev, ...picked]))
-                                    .slice(0, genDozensCount)
-                                    .sort((a, b) => a - b)
-                                );
-                                onNotify?.(
-                                  `${picked.length} dezenas mais repetidas (últimos ${genRecentWindow} conc.) incluídas na elaboração!`
-                                );
-                              }}
-                              onQuickSelectDelayed={(nums) => {
-                                const limit = Math.min(nums.length, genDozensCount);
-                                const picked = nums.slice(0, limit);
-                                setGenStep1Excluded((prev) =>
-                                  prev.filter((n) => !picked.includes(n))
-                                );
-                                setGenExcludedNumbers((prev) =>
-                                  prev.filter((n) => !picked.includes(n))
-                                );
-                                setGenFixedNumbers((prev) =>
-                                  Array.from(new Set([...prev, ...picked]))
-                                    .slice(0, genDozensCount)
-                                    .sort((a, b) => a - b)
-                                );
-                                onNotify?.(
-                                  `${picked.length} dezenas mais atrasadas incluídas na elaboração!`
-                                );
-                              }}
-                            />
+                              })()}
                           </div>
                         );
                       })()}
 
                       {/* =============================================================== */}
-                      {/* PAINEL PÓS-GERAÇÃO: DESTINO DOS JOGOS GERADOS                   */}
-                      {/* (Meus Jogos | Favoritos | Bolão | Imprimir | Copiar)            */}
+                      {/* PAINEL PÓS-GERAÇÃO: DESTINO DOS JOGOS GERADOS (ABA QUADRO)      */}
                       {/* =============================================================== */}
-                      <div ref={generatedResultsRef}>
+                      {genWorkspaceTab === 'QUADRO' && (
+                        <div ref={generatedResultsRef}>
                         {(() => {
                           const filteredPalpites = generatedPalpites.filter(
                             (p) => p.lotteryType === activeLt
@@ -3364,8 +4063,30 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                 </button>
                               </div>
 
+                              <div className="rounded-[6px] bg-[#FEFCE8] border border-[#FDE68A] px-3 py-2 text-[11px] text-[#92400E] flex flex-col gap-2">
+                                <span className="font-semibold">
+                                  Rascunhos ainda não gravados na sua conta. Salve abaixo para persistir em Meus Jogos (Supabase):
+                                </span>
+                                {filteredPalpites.length > 1 && (
+                                  <button
+                                    type="button"
+                                    disabled={savingAllPalpites}
+                                    onClick={() => void handleEfetivarTodosPalpites(filteredPalpites)}
+                                    className="w-full h-9 px-3 rounded-[5px] text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer bg-[#008B47] hover:bg-[#00743B] disabled:opacity-60 text-white shadow-xs"
+                                  >
+                                    <Ticket className="w-3.5 h-3.5" />
+                                    <span>
+                                      {savingAllPalpites
+                                        ? 'Salvando todos os jogos...'
+                                        : `+ Salvar Todos os ${filteredPalpites.length} Jogos em Meus Jogos`}
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+
                               <div className="divide-y divide-[#E2E8F0]">
                                 {filteredPalpites.map((item, idx) => {
+                                  const isSavingThis = Boolean(savingPalpiteIds[item.id]);
                                   return (
                                     <div key={item.id} className="py-3 space-y-2.5">
                                       <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -3419,12 +4140,17 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                       <div className="pt-1">
                                         <button
                                           type="button"
-                                          onClick={() => handleEfetivarPalpite(item, idx)}
-                                          className="w-full h-8 px-3 rounded-[4px] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer bg-[#008B47] hover:bg-[#00743B] text-white shadow-2xs"
-                                          title="Adicionar à seção Meus Jogos para registrar na lotérica e conferir"
+                                          disabled={isSavingThis || savingAllPalpites}
+                                          onClick={() => void handleEfetivarPalpite(item, idx)}
+                                          className="w-full h-8 px-3 rounded-[4px] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer bg-[#008B47] hover:bg-[#00743B] disabled:opacity-60 text-white shadow-2xs"
+                                          title="Salvar este jogo em Meus Jogos no banco de dados"
                                         >
                                           <Ticket className="w-3.5 h-3.5" />
-                                          <span>+ Adicionar em Meus Jogos</span>
+                                          <span>
+                                            {isSavingThis
+                                              ? 'Salvando no banco...'
+                                              : '+ Adicionar em Meus Jogos'}
+                                          </span>
                                         </button>
                                       </div>
                                     </div>
@@ -3434,7 +4160,8 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                             </section>
                           );
                         })()}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })()}

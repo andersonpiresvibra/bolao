@@ -3,11 +3,15 @@ import type { LotteryType } from '../src/types.ts';
 import {
   isSupabaseConfigured,
   verifyAuthTokenSupabase,
+  refreshSessionSupabase,
   fetchFullDatabaseState,
   loginUserSupabase,
   registerOrUpdateUserSupabase,
   recoverPasswordSupabase,
   updateUserSupabase,
+  addUserEffectiveGamesSupabase,
+  updateUserEffectiveGameSupabase,
+  deleteUserEffectiveGameSupabase,
   createCompanyAndPoolSupabase,
   updatePoolSupabase,
   registerParticipantSupabase,
@@ -456,11 +460,40 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       }
       return jsonResponse({
         accessToken: result.accessToken,
+        refreshToken: result.refreshToken,
+        expiresAt: result.expiresAt,
         user: result.user,
         state: result.state,
       });
     } catch (error: any) {
       return jsonResponse({ error: error?.message || 'Erro ao autenticar.' }, 500);
+    }
+  }
+
+  // 1a-refresh. Refresh Supabase session token seamlessly
+  if (method === 'POST' && pathname === '/api/auth/refresh') {
+    const sbErr = ensureSupabaseResponse();
+    if (sbErr) return sbErr;
+    const { body, errorResponse } = await readJsonBody(request);
+    if (errorResponse) return errorResponse;
+    try {
+      const { refreshToken } = body || {};
+      if (!refreshToken || typeof refreshToken !== 'string') {
+        return jsonResponse({ error: 'Token de atualização inválido.' }, 401);
+      }
+      const result = await refreshSessionSupabase(refreshToken);
+      if (result.status !== 200) {
+        return jsonResponse({ error: result.error }, result.status);
+      }
+      return jsonResponse({
+        accessToken: result.accessToken,
+        refreshToken: result.refreshToken,
+        expiresAt: result.expiresAt,
+        user: result.user,
+        state: result.state,
+      });
+    } catch (error: any) {
+      return jsonResponse({ error: error?.message || 'Erro ao renovar sessão.' }, 500);
     }
   }
 
@@ -487,6 +520,8 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       }
       return jsonResponse({
         accessToken: result.accessToken,
+        refreshToken: result.refreshToken,
+        expiresAt: result.expiresAt,
         user: result.user,
         state: result.state,
       });
@@ -519,6 +554,83 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       return jsonResponse({ ok: true, message: result.message });
     } catch (error: any) {
       return jsonResponse({ error: error?.message || 'Erro ao recuperar senha.' }, 500);
+    }
+  }
+
+  // 1d-games. Atomic Effective Games CRUD (/api/users/:userId/effective-games[/:gameId])
+  const userEffGamesMatch = pathname.match(/^\/api\/users\/([^/]+)\/effective-games$/);
+  if (method === 'POST' && userEffGamesMatch) {
+    const userId = safeDecodeParam(userEffGamesMatch[1]);
+    if (!userId) return jsonResponse({ error: 'ID de usuário inválido.' }, 400);
+    const auth = await requireAuth(request);
+    if (auth.errorResponse) return auth.errorResponse;
+    const { body, errorResponse } = await readJsonBody(request);
+    if (errorResponse) return errorResponse;
+    try {
+      const gamesList = Array.isArray(body?.games)
+        ? body.games
+        : body?.game
+          ? [body.game]
+          : [];
+      const result = await addUserEffectiveGamesSupabase(userId, gamesList, auth.actor);
+      if (result.status !== 200) {
+        return jsonResponse({ error: result.error }, result.status);
+      }
+      return jsonResponse({
+        addedGames: result.addedGames,
+        user: result.user,
+        state: result.state,
+      });
+    } catch (error: any) {
+      return jsonResponse(
+        { error: error?.message || 'Erro ao salvar jogos no banco de dados.' },
+        500
+      );
+    }
+  }
+
+  const userEffGameItemMatch = pathname.match(
+    /^\/api\/users\/([^/]+)\/effective-games\/([^/]+)$/
+  );
+  if (userEffGameItemMatch) {
+    const userId = safeDecodeParam(userEffGameItemMatch[1]);
+    const gameId = safeDecodeParam(userEffGameItemMatch[2]);
+    if (!userId || !gameId) return jsonResponse({ error: 'Parâmetros inválidos.' }, 400);
+
+    if (method === 'PATCH') {
+      const auth = await requireAuth(request);
+      if (auth.errorResponse) return auth.errorResponse;
+      const { body, errorResponse } = await readJsonBody(request);
+      if (errorResponse) return errorResponse;
+      try {
+        const result = await updateUserEffectiveGameSupabase(userId, gameId, body, auth.actor);
+        if (result.status !== 200) {
+          return jsonResponse({ error: result.error }, result.status);
+        }
+        return jsonResponse({ game: result.game, user: result.user, state: result.state });
+      } catch (error: any) {
+        return jsonResponse(
+          { error: error?.message || 'Erro ao atualizar jogo no banco de dados.' },
+          500
+        );
+      }
+    }
+
+    if (method === 'DELETE') {
+      const auth = await requireAuth(request);
+      if (auth.errorResponse) return auth.errorResponse;
+      try {
+        const result = await deleteUserEffectiveGameSupabase(userId, gameId, auth.actor);
+        if (result.status !== 200) {
+          return jsonResponse({ error: result.error }, result.status);
+        }
+        return jsonResponse({ ok: true, user: result.user, state: result.state });
+      } catch (error: any) {
+        return jsonResponse(
+          { error: error?.message || 'Erro ao excluir jogo do banco de dados.' },
+          500
+        );
+      }
     }
   }
 

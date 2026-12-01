@@ -57,8 +57,54 @@ async function startServer() {
     return next(err);
   });
 
+  const NO_CACHE_PATHS = new Set([
+    '/',
+    '/index.html',
+    '/sw.js',
+    '/sw.mjs',
+    '/dev-sw.js',
+    '/registerSW.js',
+    '/manifest.webmanifest',
+    '/version.json',
+    '/icon.svg',
+    '/apple-touch-icon.png',
+    '/pwa-192x192.png',
+    '/pwa-512x512.png',
+    '/pwa-maskable-512x512.png',
+  ]);
+
+  app.use((req, res, next) => {
+    const pathname = req.path;
+    if (NO_CACHE_PATHS.has(pathname) || pathname.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    } else if (pathname.startsWith('/assets/')) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    }
+    next();
+  });
+
   const distPath = path.join(process.cwd(), 'dist');
-  const distStatic = express.static(distPath);
+  const distStatic = express.static(distPath, {
+    setHeaders(res, filePath) {
+      const normalized = filePath.replace(/\\/g, '/');
+      if (
+        normalized.endsWith('/index.html') ||
+        normalized.endsWith('/sw.js') ||
+        normalized.endsWith('/registerSW.js') ||
+        normalized.endsWith('/manifest.webmanifest') ||
+        normalized.endsWith('/version.json') ||
+        normalized.endsWith('/icon.svg') ||
+        normalized.endsWith('/apple-touch-icon.png') ||
+        /\/pwa-.*\.png$/i.test(normalized)
+      ) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+      }
+    },
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     let viteInstance: any = null;
@@ -103,6 +149,7 @@ async function startServer() {
         }
         if (fs.existsSync(path.join(distPath, 'index.html'))) {
           return distStatic(req, res, () => {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
             res.sendFile(path.join(distPath, 'index.html'));
           });
         }
@@ -115,6 +162,9 @@ async function startServer() {
   } else {
     app.use(distStatic);
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

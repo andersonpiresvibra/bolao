@@ -6,11 +6,19 @@ import {
   LogOut,
   ChevronDown,
   User,
+  RefreshCw,
 } from 'lucide-react';
 import { ModalTopic } from './UserAreaTab';
 import { PWAInstallButton } from './PWAInstallButton';
 import { NotificationToggleButton } from './NotificationToggleButton';
 import { VolantLogo } from './VolantLogo';
+import {
+  applyPWAUpdateNow,
+  checkForPWAUpdates,
+  getPWAUpdateState,
+  subscribePWAUpdate,
+  type PWAUpdateState,
+} from '../utils/pwaUpdater';
 
 interface MobileHeaderProps {
   currentUser: SystemUser;
@@ -32,7 +40,12 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
   onNotify,
 }) => {
   const [avatarMenuOpen, setAvatarMenuOpen] = useState<boolean>(false);
+  const [pwaState, setPwaState] = useState<PWAUpdateState>(() => getPWAUpdateState());
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return subscribePWAUpdate(setPwaState);
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -45,6 +58,24 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
     }
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [avatarMenuOpen]);
+
+  const handleCheckOrApplyUpdate = async () => {
+    if (pwaState.hasUpdate) {
+      setAvatarMenuOpen(false);
+      onNotify?.('Atualizando o Volant para a versão mais recente...');
+      await applyPWAUpdateNow();
+      return;
+    }
+    const res = await checkForPWAUpdates({ force: true });
+    if (res.hasUpdate) {
+      setAvatarMenuOpen(false);
+      onNotify?.('Nova versão encontrada! Aplicando atualização...');
+      await applyPWAUpdateNow();
+    } else {
+      setAvatarMenuOpen(false);
+      onNotify?.('O Volant já está atualizado na versão mais recente.');
+    }
+  };
 
   const firstName =
     currentUser.name.split(' ')[0]?.toUpperCase() || currentUser.name.toUpperCase();
@@ -236,6 +267,40 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
                         </span>
                       </div>
                     </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={pwaState.checking || pwaState.updating}
+                    onClick={() => void handleCheckOrApplyUpdate()}
+                    className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-[#0F231E] hover:bg-[#ECFDF5]/70 flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <RefreshCw
+                        className={`w-4 h-4 text-[#059669] shrink-0 ${
+                          pwaState.checking || pwaState.updating ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <div>
+                        <span className="block font-bold">
+                          {pwaState.updating
+                            ? 'Atualizando Volant...'
+                            : pwaState.checking
+                            ? 'Verificando...'
+                            : pwaState.hasUpdate
+                            ? 'Atualizar Volant agora'
+                            : 'Atualizar aplicativo'}
+                        </span>
+                        <span className="block text-[10px] text-[#4B635C] font-normal">
+                          Sem desinstalar · v.{pwaState.currentVersion}
+                        </span>
+                      </div>
+                    </div>
+                    {pwaState.hasUpdate && (
+                      <span className="text-[9px] font-extrabold bg-[#10B981] text-white px-1.5 py-0.5 rounded-[5px] shrink-0">
+                        NOVO
+                      </span>
+                    )}
                   </button>
 
                   <button

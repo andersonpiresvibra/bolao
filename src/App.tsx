@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DatabaseState,
   UserRole,
@@ -6,6 +6,7 @@ import {
   SystemUser,
   LotteryType,
   LotteryGame,
+  EffectiveGame,
   Company,
   Pool,
   PoolLifecycleStage,
@@ -99,25 +100,116 @@ export default function App() {
     lotteryType: LotteryType;
     contestMode: 'REGULAR' | 'SPECIAL';
   } | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<{ text: string; isError?: boolean } | null>(null);
 
-  const showToast = (msg: string) => {
-    setStatusMessage(msg);
+  const authTokenRef = useRef<string | null>(null);
+  const refreshTokenRef = useRef<string | null>(null);
+  const tokenExpiresAtRef = useRef<number | null>(null);
+  const currentUserRef = useRef<SystemUser | null>(null);
+  const refreshPromiseRef = useRef<Promise<string | null> | null>(null);
+  const userMutationQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  const showToast = (msg: string, isError = false) => {
+    setStatusMessage({ text: msg, isError });
     setTimeout(() => {
-      setStatusMessage((prev) => (prev === msg ? null : prev));
-    }, 3500);
+      setStatusMessage((prev) => (prev?.text === msg ? null : prev));
+    }, isError ? 6500 : 3800);
   };
 
-  const authFetch = (input: RequestInfo | URL, init?: RequestInit) => {
-    const headers = new Headers(init?.headers || {});
-    if (authToken) {
-      headers.set('Authorization', `Bearer ${authToken}`);
+  const applySessionTokens = (data: {
+    accessToken?: string;
+    refreshToken?: string;
+    expiresAt?: number | null;
+  }) => {
+    if (typeof data.accessToken === 'string' && data.accessToken) {
+      authTokenRef.current = data.accessToken;
+      setAuthToken(data.accessToken);
     }
-    return fetch(input, { ...init, headers });
+    if (typeof data.refreshToken === 'string' && data.refreshToken) {
+      refreshTokenRef.current = data.refreshToken;
+    }
+    if (typeof data.expiresAt === 'number') {
+      tokenExpiresAtRef.current = data.expiresAt;
+    }
+  };
+
+  const refreshAuthSession = async (): Promise<string | null> => {
+    if (!refreshTokenRef.current) return null;
+    if (refreshPromiseRef.current) {
+      return refreshPromiseRef.current;
+    }
+
+    const promise = (async () => {
+      try {
+        const resp = await fetch('/api/auth/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken: refreshTokenRef.current }),
+        });
+        if (!resp.ok) return null;
+        const data = await resp.json().catch(() => ({}));
+        if (typeof data.accessToken === 'string' && data.accessToken) {
+          applySessionTokens(data);
+          if (data.user) {
+            currentUserRef.current = data.user;
+            setCurrentUser(data.user);
+          }
+          if (data.state) {
+            setDbState(data.state);
+          }
+          return data.accessToken as string;
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        refreshPromiseRef.current = null;
+      }
+    })();
+
+    refreshPromiseRef.current = promise;
+    return promise;
+  };
+
+  const authFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    // Proactively refresh Supabase JWT if within 60 seconds of expiry
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      refreshTokenRef.current &&
+      tokenExpiresAtRef.current &&
+      tokenExpiresAtRef.current - nowSec <= 60
+    ) {
+      await refreshAuthSession();
+    }
+
+    const buildHeaders = (token: string | null) => {
+      const headers = new Headers(init?.headers || {});
+      if (token) {
+        headers.set('Authorization', `Bearer ${token}`);
+      }
+      return headers;
+    };
+
+    let resp = await fetch(input, { ...init, headers: buildHeaders(authTokenRef.current) });
+
+    // Transparently recover from expired 1-hour JWT token and retry the exact request once
+    if (resp.status === 401 && refreshTokenRef.current) {
+      const newToken = await refreshAuthSession();
+      if (newToken) {
+        resp = await fetch(input, { ...init, headers: buildHeaders(newToken) });
+      }
+    }
+
+    return resp;
   };
 
   useEffect(() => {
-    fetch('/api/state')
+    const initialFetch = authTokenRef.current ? authFetch('/api/state') : fetch('/api/state');
+    initialFetch
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data && Array.isArray(data.companies)) {
@@ -163,9 +255,7 @@ export default function App() {
     if (!resp.ok) {
       throw new Error(data.error || 'Falha ao entrar.');
     }
-    if (typeof data.accessToken === 'string' && data.accessToken) {
-      setAuthToken(data.accessToken);
-    }
+    applySessionTokens(data);
     if (data.state) {
       setDbState(data.state);
     }
@@ -193,9 +283,7 @@ export default function App() {
     if (!resp.ok) {
       throw new Error(data.error || 'Erro ao realizar cadastro.');
     }
-    if (typeof data.accessToken === 'string' && data.accessToken) {
-      setAuthToken(data.accessToken);
-    }
+    applySessionTokens(data);
     if (data.state) {
       setDbState(data.state);
     }
@@ -245,6 +333,10 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    currentUserRef.current = null;
+    authTokenRef.current = null;
+    refreshTokenRef.current = null;
+    tokenExpiresAtRef.current = null;
     setCurrentUser(null);
     setAuthToken(null);
     setUserRole('COLLABORATOR');
@@ -464,58 +556,76 @@ export default function App() {
     }
   };
 
-  const handleAddGames = async (gamesList: any[]) => {
-    if (!selectedCompany || !selectedPool) return;
-    const resp = await authFetch('/api/games', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        poolId: selectedPool.id,
-        companyId: selectedCompany.id,
-        lotteryType: selectedPool.lotteryType,
-        games: gamesList,
-        authorId: currentUser.id,
-        authorName: currentUser.name,
-        authorAvatar: currentUser.avatarInitials,
-      }),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (resp.ok) {
-      setDbState(data.state);
-      showToast(`${gamesList.length} volante(s) aprovado(s) e travado(s) com sucesso!`);
-    } else if (data.error) {
-      showToast(data.error);
+  const handleAddGames = async (gamesList: any[]): Promise<boolean> => {
+    if (!selectedCompany || !selectedPool) {
+      showToast('Selecione um bolão antes de registrar volantes.', true);
+      return false;
+    }
+    try {
+      const resp = await authFetch('/api/games', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          poolId: selectedPool.id,
+          companyId: selectedCompany.id,
+          lotteryType: selectedPool.lotteryType,
+          games: gamesList,
+          authorId: currentUser.id,
+          authorName: currentUser.name,
+          authorAvatar: currentUser.avatarInitials,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok) {
+        if (data.state) setDbState(data.state);
+        showToast(`${gamesList.length} volante(s) aprovado(s) e travado(s) com sucesso!`);
+        return true;
+      }
+      showToast(data.error || 'Erro ao salvar volantes no banco de dados.', true);
+      return false;
+    } catch {
+      showToast('Falha de conexão ao salvar volantes no banco de dados.', true);
+      return false;
     }
   };
 
   const handleCreateSuggestion = async (payload: {
     numbers: number[];
     rationale: string;
-  }) => {
-    if (!selectedCompany || !selectedPool) return;
-    const resp = await authFetch('/api/suggestions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        companyId: selectedCompany.id,
-        poolId: selectedPool.id,
-        lotteryType: selectedPool.lotteryType,
-        userId: currentUser.id,
-        userName: currentUser.name,
-        userAvatar: currentUser.avatarInitials,
-        userJobTitle: currentUser.jobTitle,
-        numbers: payload.numbers,
-        rationale: payload.rationale,
-      }),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (resp.ok) {
-      setDbState(data.state);
-      showToast(
-        `Jogo de ${payload.numbers.length} dezenas divulgado em Volantes!`
-      );
-    } else if (data.error) {
-      showToast(data.error);
+  }): Promise<boolean> => {
+    if (!selectedCompany || !selectedPool) {
+      showToast('Selecione um bolão antes de enviar um jogo.', true);
+      return false;
+    }
+    try {
+      const resp = await authFetch('/api/suggestions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          companyId: selectedCompany.id,
+          poolId: selectedPool.id,
+          lotteryType: selectedPool.lotteryType,
+          userId: currentUser.id,
+          userName: currentUser.name,
+          userAvatar: currentUser.avatarInitials,
+          userJobTitle: currentUser.jobTitle,
+          numbers: payload.numbers,
+          rationale: payload.rationale,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok) {
+        if (data.state) setDbState(data.state);
+        showToast(
+          `Jogo de ${payload.numbers.length} dezenas divulgado em Volantes!`
+        );
+        return true;
+      }
+      showToast(data.error || 'Erro ao salvar palpite no banco de dados.', true);
+      return false;
+    } catch {
+      showToast('Falha de conexão ao salvar palpite no banco de dados.', true);
+      return false;
     }
   };
 
@@ -526,37 +636,43 @@ export default function App() {
     equivalentSimpleBets?: number,
     numbers?: number[],
     rationale?: string
-  ) => {
-    const resp = await authFetch(`/api/suggestions/${suggestionId}/action`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action,
-        cost,
-        equivalentSimpleBets,
-        numbers,
-        rationale,
-        actorId: currentUser.id,
-        actorName: currentUser.name,
-      }),
-    });
-    if (resp.ok) {
-      const data = await resp.json();
-      setDbState(data.state);
-      if (action === 'VOTE') {
-        showToast(
-          data.alreadyVoted
-            ? 'Você já curtiu este jogo!'
-            : 'Curtida registrada no jogo do participante!'
-        );
-      } else if (action === 'EDIT_NUMBERS') {
-        showToast('Dezenas do seu jogo atualizadas com sucesso!');
-      } else {
-        showToast('Jogo aprovado como volante oficial! Dezenas travadas.');
+  ): Promise<boolean> => {
+    try {
+      const resp = await authFetch(`/api/suggestions/${suggestionId}/action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          cost,
+          equivalentSimpleBets,
+          numbers,
+          rationale,
+          actorId: currentUser.id,
+          actorName: currentUser.name,
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data.state) setDbState(data.state);
+        if (action === 'VOTE') {
+          showToast(
+            data.alreadyVoted
+              ? 'Você já curtiu este jogo!'
+              : 'Curtida registrada no jogo do participante!'
+          );
+        } else if (action === 'EDIT_NUMBERS') {
+          showToast('Dezenas do seu jogo atualizadas com sucesso!');
+        } else {
+          showToast('Jogo aprovado como volante oficial! Dezenas travadas.');
+        }
+        return true;
       }
-    } else {
       const errData = await resp.json().catch(() => ({}));
-      if (errData.error) showToast(errData.error);
+      showToast(errData.error || 'Erro ao atualizar jogo no bolão.', true);
+      return false;
+    } catch {
+      showToast('Falha de conexão ao atualizar jogo no bolão.', true);
+      return false;
     }
   };
 
@@ -582,42 +698,147 @@ export default function App() {
         `Taxa administrativa global (${data.settings.defaultPlatformFeePercent}%) salva no Split Asaas!`
       );
     } else if (data.error) {
-      showToast(data.error);
+      showToast(data.error, true);
     }
   };
 
-  const handleUpdateUser = async (updatedFields: Partial<SystemUser>) => {
-    if (!currentUser) return;
-    const previousUser = currentUser;
-    const optimisticUser: SystemUser = {
-      ...currentUser,
-      ...updatedFields,
-    };
-    setCurrentUser(optimisticUser);
+  const enqueueUserMutation = <T,>(task: () => Promise<T>): Promise<T> => {
+    const next = userMutationQueueRef.current.then(task, task);
+    userMutationQueueRef.current = next.catch(() => {});
+    return next;
+  };
 
-    try {
-      const resp = await authFetch(`/api/users/${currentUser.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatedFields),
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (resp.ok) {
-        if (data.user) {
+  const handleAddEffectiveGames = async (gamesToAdd: EffectiveGame[]): Promise<boolean> => {
+    return enqueueUserMutation(async () => {
+      const activeUser = currentUserRef.current;
+      if (!activeUser || gamesToAdd.length === 0) return false;
+      try {
+        const resp = await authFetch(`/api/users/${activeUser.id}/effective-games`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ games: gamesToAdd }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.user) {
+          currentUserRef.current = data.user;
           setCurrentUser(data.user);
+          if (data.state) {
+            setDbState(data.state);
+          }
+          return true;
         }
-        if (data.state) {
-          setDbState(data.state);
-        }
-        showToast('Preferências do Meu Espaço atualizadas com sucesso!');
-      } else {
-        setCurrentUser(previousUser);
-        showToast(data.error || 'Erro ao salvar alterações do perfil.');
+        showToast(
+          data.error || 'Erro ao salvar jogo(s) no banco de dados. Tente novamente.',
+          true
+        );
+        return false;
+      } catch {
+        showToast(
+          'Falha de conexão: os jogos NÃO foram salvos no banco de dados. Tente novamente.',
+          true
+        );
+        return false;
       }
-    } catch {
-      setCurrentUser(previousUser);
-      showToast('Falha de conexão ao salvar alterações.');
-    }
+    });
+  };
+
+  const handleUpdateEffectiveGame = async (
+    gameId: string,
+    patch: Partial<EffectiveGame>
+  ): Promise<boolean> => {
+    return enqueueUserMutation(async () => {
+      const activeUser = currentUserRef.current;
+      if (!activeUser) return false;
+      try {
+        const resp = await authFetch(
+          `/api/users/${activeUser.id}/effective-games/${encodeURIComponent(gameId)}`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patch),
+          }
+        );
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.user) {
+          currentUserRef.current = data.user;
+          setCurrentUser(data.user);
+          if (data.state) {
+            setDbState(data.state);
+          }
+          return true;
+        }
+        showToast(
+          data.error || 'Erro ao atualizar jogo no banco de dados.',
+          true
+        );
+        return false;
+      } catch {
+        showToast('Falha de conexão ao atualizar jogo no banco de dados.', true);
+        return false;
+      }
+    });
+  };
+
+  const handleDeleteEffectiveGame = async (gameId: string): Promise<boolean> => {
+    return enqueueUserMutation(async () => {
+      const activeUser = currentUserRef.current;
+      if (!activeUser) return false;
+      try {
+        const resp = await authFetch(
+          `/api/users/${activeUser.id}/effective-games/${encodeURIComponent(gameId)}`,
+          {
+            method: 'DELETE',
+          }
+        );
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.user) {
+          currentUserRef.current = data.user;
+          setCurrentUser(data.user);
+          if (data.state) {
+            setDbState(data.state);
+          }
+          return true;
+        }
+        showToast(
+          data.error || 'Erro ao excluir jogo do banco de dados.',
+          true
+        );
+        return false;
+      } catch {
+        showToast('Falha de conexão ao excluir jogo do banco de dados.', true);
+        return false;
+      }
+    });
+  };
+
+  const handleUpdateUser = async (updatedFields: Partial<SystemUser>): Promise<boolean> => {
+    return enqueueUserMutation(async () => {
+      const activeUser = currentUserRef.current;
+      if (!activeUser) return false;
+
+      try {
+        const resp = await authFetch(`/api/users/${activeUser.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatedFields),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.user) {
+          currentUserRef.current = data.user;
+          setCurrentUser(data.user);
+          if (data.state) {
+            setDbState(data.state);
+          }
+          showToast('Alterações salvas com sucesso no banco de dados!');
+          return true;
+        }
+        showToast(data.error || 'Erro ao salvar alterações no banco de dados.', true);
+        return false;
+      } catch {
+        showToast('Falha de conexão ao salvar alterações no banco de dados.', true);
+        return false;
+      }
+    });
   };
 
   return (
@@ -659,12 +880,20 @@ export default function App() {
         <OfflineIndicator />
 
         {statusMessage && (
-          <div className="mx-4 mt-2 bg-[#EBF4FC] border border-[#CBE2F6] text-[#005CA9] px-3.5 py-2.5 rounded-[4px] text-xs font-semibold flex items-center justify-between shadow-xs">
-            <span>{statusMessage}</span>
+          <div
+            className={`mx-4 mt-2 px-3.5 py-2.5 rounded-[4px] text-xs font-semibold flex items-center justify-between shadow-xs border ${
+              statusMessage.isError
+                ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                : 'bg-[#EBF4FC] border-[#CBE2F6] text-[#005CA9]'
+            }`}
+          >
+            <span>{statusMessage.text}</span>
             <button
               type="button"
               onClick={() => setStatusMessage(null)}
-              className="text-[11px] font-bold text-[#005CA9] underline ml-2"
+              className={`text-[11px] font-bold underline ml-2 ${
+                statusMessage.isError ? 'text-[#B91C1C]' : 'text-[#005CA9]'
+              }`}
             >
               OK
             </button>
@@ -820,6 +1049,9 @@ export default function App() {
               onClearDirectOpenCompany={() => setDirectOpenCompanyId(null)}
               onSelectCompany={handleSelectCompany}
               onUpdateUser={handleUpdateUser}
+              onAddEffectiveGames={handleAddEffectiveGames}
+              onUpdateEffectiveGame={handleUpdateEffectiveGame}
+              onDeleteEffectiveGame={handleDeleteEffectiveGame}
               onCreateSuggestion={handleCreateSuggestion}
               onOpenCoupon={(purchase) => setSelectedCouponPurchase(purchase)}
               activeModalTopic={userModalTopic}

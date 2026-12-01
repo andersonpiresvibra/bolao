@@ -1,9 +1,14 @@
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
+import { PWAUpdateBanner } from './components/PWAUpdateBanner.tsx';
+import { initPWAUpdater } from './utils/pwaUpdater.ts';
 import './index.css';
 
-registerSW({ immediate: true });
+initPWAUpdater();
 
-createRoot(document.getElementById('root')!).render(<App />);
-
+createRoot(document.getElementById('root')!).render(
+  <>
+    <App />
+    <PWAUpdateBanner />
+  </>
+);

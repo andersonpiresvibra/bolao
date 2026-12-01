@@ -34,7 +34,34 @@ export default {
     }
 
     if (env?.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const assetRes = await env.ASSETS.fetch(request);
+      const pathname = url.pathname;
+      const contentType = assetRes.headers.get('content-type') || '';
+      const isNoCachePath =
+        pathname === '/' ||
+        pathname === '/index.html' ||
+        pathname === '/sw.js' ||
+        pathname === '/registerSW.js' ||
+        pathname === '/manifest.webmanifest' ||
+        pathname === '/version.json' ||
+        pathname === '/icon.svg' ||
+        pathname === '/apple-touch-icon.png' ||
+        /^\/pwa-.*\.png$/i.test(pathname) ||
+        contentType.includes('text/html');
+
+      if (isNoCachePath) {
+        const nextHeaders = new Headers(assetRes.headers);
+        nextHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        nextHeaders.set('Pragma', 'no-cache');
+        nextHeaders.set('Expires', '0');
+        return new Response(assetRes.body, {
+          status: assetRes.status,
+          statusText: assetRes.statusText,
+          headers: nextHeaders,
+        });
+      }
+
+      return assetRes;
     }
 
     return new Response('Static assets binding (ASSETS) não configurado.', { status: 404 });

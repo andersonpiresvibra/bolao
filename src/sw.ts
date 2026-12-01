@@ -2,7 +2,12 @@
 
 import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
-import { CacheFirst, StaleWhileRevalidate } from 'workbox-strategies';
+import {
+  CacheFirst,
+  NetworkFirst,
+  NetworkOnly,
+  StaleWhileRevalidate,
+} from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 
@@ -10,10 +15,61 @@ declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<string | { url: string; revision: string | null }>;
 };
 
-self.skipWaiting();
-self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+// Always activate new Service Worker versions immediately on install
+self.addEventListener('install', () => {
+  void self.skipWaiting();
 });
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    (async () => {
+      await self.clients.claim();
+    })()
+  );
+});
+
+// Allow client app to force immediate activation or cache flush without uninstalling PWA
+self.addEventListener('message', (event: ExtendableMessageEvent) => {
+  const data = event.data as { type?: string } | undefined;
+  if (!data?.type) return;
+
+  if (data.type === 'SKIP_WAITING') {
+    void self.skipWaiting();
+    return;
+  }
+
+  if (data.type === 'CLEAR_ALL_CACHES') {
+    event.waitUntil(
+      (async () => {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((key) => caches.delete(key)));
+      })()
+    );
+  }
+});
+
+// Never cache version manifest, service worker, or web manifest in Workbox
+registerRoute(
+  ({ url }) =>
+    url.pathname === '/version.json' ||
+    url.pathname === '/manifest.webmanifest' ||
+    url.pathname === '/sw.js',
+  new NetworkOnly()
+);
+
+// Always try network first for HTML navigations so installed PWAs receive updates immediately
+// while preserving full offline fallback to cached HTML
+registerRoute(
+  ({ request }) => request.mode === 'navigate',
+  new NetworkFirst({
+    cacheName: 'volant-pages-cache',
+    networkTimeoutSeconds: 3,
+    plugins: [
+      new CacheableResponsePlugin({ statuses: [200] }),
+      new ExpirationPlugin({ maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 }),
+    ],
+  })
+);
 
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST || []);

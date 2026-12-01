@@ -105,6 +105,27 @@ function getSupabaseAuthClient(): SupabaseClient {
   return client;
 }
 
+const userWriteLocks = new Map<string, Promise<unknown>>();
+
+async function withUserWriteLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = userWriteLocks.get(userId) || Promise.resolve();
+  let releaseCurrent!: () => void;
+  const currentGate = new Promise<void>((resolve) => {
+    releaseCurrent = resolve;
+  });
+  const tail = prev.then(() => currentGate, () => currentGate);
+  userWriteLocks.set(userId, tail);
+  await prev.catch(() => {});
+  try {
+    return await fn();
+  } finally {
+    releaseCurrent();
+    if (userWriteLocks.get(userId) === tail) {
+      userWriteLocks.delete(userId);
+    }
+  }
+}
+
 export interface AuthenticatedActor {
   id: string;
   email: string;
@@ -140,6 +161,64 @@ export async function verifyAuthTokenSupabase(
     email: String(profile?.email || userData.user.email || '').trim().toLowerCase(),
     name: String(profile?.name || 'Usuário').trim(),
     role,
+  };
+}
+
+export async function refreshSessionSupabase(refreshToken: string) {
+  const cleanRefresh = String(refreshToken || '').trim();
+  if (!cleanRefresh) {
+    return {
+      status: 401 as const,
+      error: 'Token de atualização ausente. Faça login novamente.',
+    };
+  }
+
+  const authClient = getSupabaseAuthClient();
+  const { data, error } = await authClient.auth.refreshSession({
+    refresh_token: cleanRefresh,
+  });
+
+  if (error || !data?.session?.access_token || !data?.user?.id) {
+    return {
+      status: 401 as const,
+      error: 'Sessão expirada. Faça login novamente para continuar.',
+    };
+  }
+
+  const sb = getSupabaseAdmin();
+  const { data: profile } = await sb
+    .from('profiles')
+    .select('id, email, name, role')
+    .eq('id', data.user.id)
+    .maybeSingle();
+
+  if (!profile) {
+    return {
+      status: 401 as const,
+      error: 'Perfil não encontrado. Faça login novamente.',
+    };
+  }
+
+  const actor: AuthenticatedActor = {
+    id: profile.id,
+    email: String(profile.email || data.user.email || '').trim().toLowerCase(),
+    name: String(profile.name || 'Usuário').trim(),
+    role:
+      profile.role === 'SUPER_ADMIN' || profile.role === 'MANAGER'
+        ? profile.role
+        : 'COLLABORATOR',
+  };
+
+  const state = await fetchFullDatabaseState(actor);
+  const user = (state.users || []).find((u) => u.id === profile.id);
+
+  return {
+    status: 200 as const,
+    accessToken: data.session.access_token,
+    refreshToken: data.session.refresh_token || cleanRefresh,
+    expiresAt: data.session.expires_at ?? null,
+    user: user!,
+    state,
   };
 }
 
@@ -834,6 +913,8 @@ export async function loginUserSupabase(identifier: string, password: string) {
   return {
     status: 200 as const,
     accessToken: signInData.session.access_token,
+    refreshToken: signInData.session.refresh_token || '',
+    expiresAt: signInData.session.expires_at ?? null,
     user: user!,
     state,
   };
@@ -992,6 +1073,8 @@ export async function registerOrUpdateUserSupabase(body: any) {
   return {
     status: 200 as const,
     accessToken: signInData?.session?.access_token || '',
+    refreshToken: signInData?.session?.refresh_token || '',
+    expiresAt: signInData?.session?.expires_at ?? null,
     user,
     state,
   };
@@ -1060,12 +1143,251 @@ export async function recoverPasswordSupabase(params: {
   };
 }
 
+function sanitizeEffectiveGameRow(g: any, userId: string) {
+  const ltRaw = String(g?.lotteryType || 'MEGA_SENA').toUpperCase();
+  const lotteryType: LotteryType =
+    ltRaw in LOTTERY_CONFIGS ? (ltRaw as LotteryType) : 'MEGA_SENA';
+  const cfg = LOTTERY_CONFIGS[lotteryType];
+
+  const rawNumbers = Array.isArray(g?.numbers) ? g.numbers : [];
+  const numbers: number[] = Array.from(
+    new Set<number>(
+      rawNumbers
+        .map((n: any) => Math.trunc(Number(n)))
+        .filter((n: number) => Number.isFinite(n) && n >= 0 && n <= Math.max(99, cfg.totalPoolNumbers))
+    )
+  ).sort((a, b) => a - b);
+
+  if (numbers.length === 0) {
+    return null;
+  }
+
+  const pInfo = cfg.priceTable[numbers.length] || cfg.priceTable[cfg.minNumbers];
+  const parsedCost = Number(g?.cost);
+  const cost =
+    Number.isFinite(parsedCost) && parsedCost >= 0
+      ? Number(parsedCost.toFixed(2))
+      : Number((pInfo?.price ?? cfg.baseSimpleBetPrice).toFixed(2));
+
+  const status = ['ELABORADO', 'A_FAZER', 'FEITO'].includes(g?.status)
+    ? (g.status as EffectiveGame['status'])
+    : 'ELABORADO';
+
+  return {
+    id: isUuid(g?.id) ? String(g.id).trim() : crypto.randomUUID(),
+    user_id: userId,
+    label: String(g?.label || `Jogo ${cfg.name} (${numbers.length} DZ)`).trim().slice(0, 140),
+    lottery_type: lotteryType,
+    contest_mode: g?.contestMode === 'SPECIAL' ? 'SPECIAL' : 'REGULAR',
+    contest_number: String(g?.contestNumber || 'Atual').trim().slice(0, 40),
+    numbers,
+    cost,
+    status,
+    loterica_receipt_code: g?.lotericaReceiptCode
+      ? String(g.lotericaReceiptCode).trim().slice(0, 80)
+      : null,
+  };
+}
+
+export async function addUserEffectiveGamesSupabase(
+  userId: string,
+  gamesInput: any[],
+  actor: AuthenticatedActor
+) {
+  if (!isUuid(userId)) {
+    return { status: 404 as const, error: 'Usuário não encontrado.' };
+  }
+  if (actor.id !== userId && actor.role !== 'SUPER_ADMIN') {
+    return { status: 403 as const, error: 'Você só pode salvar jogos na sua própria conta.' };
+  }
+  if (!Array.isArray(gamesInput) || gamesInput.length === 0) {
+    return { status: 400 as const, error: 'Informe ao menos um jogo válido para salvar.' };
+  }
+  if (gamesInput.length > 100) {
+    return { status: 400 as const, error: 'Limite de 100 jogos por envio.' };
+  }
+
+  const rows = gamesInput
+    .map((g) => sanitizeEffectiveGameRow(g, userId))
+    .filter((r): r is NonNullable<typeof r> => r !== null);
+
+  if (rows.length === 0) {
+    return { status: 400 as const, error: 'Nenhum jogo contém dezenas válidas para salvar.' };
+  }
+
+  return withUserWriteLock(userId, async () => {
+    const sb = getSupabaseAdmin();
+    const { data: profile, error: profErr } = await sb
+      .from('profiles')
+      .select('id, favorite_lotteries')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (profErr) throw new Error(profErr.message);
+    if (!profile) {
+      return { status: 404 as const, error: 'Perfil do usuário não encontrado no banco de dados.' };
+    }
+
+    const { data: upserted, error: upsertErr } = await sb
+      .from('user_effective_games')
+      .upsert(rows, { onConflict: 'id' })
+      .select('*');
+
+    if (upsertErr) {
+      throw new Error(`Falha ao gravar jogos no Supabase: ${upsertErr.message}`);
+    }
+    if (!upserted || upserted.length !== rows.length) {
+      throw new Error('Nem todos os jogos foram confirmados pelo banco de dados. Tente novamente.');
+    }
+
+    const existingFavLots: LotteryType[] = Array.isArray(profile.favorite_lotteries)
+      ? (profile.favorite_lotteries as LotteryType[])
+      : ['MEGA_SENA'];
+    const mergedFavLots = Array.from(
+      new Set<LotteryType>([...existingFavLots, ...rows.map((r) => r.lottery_type)])
+    );
+    if (mergedFavLots.length !== existingFavLots.length) {
+      await sb
+        .from('profiles')
+        .update({ favorite_lotteries: mergedFavLots })
+        .eq('id', userId);
+    }
+
+    const state = await fetchFullDatabaseState(actor);
+    const user = (state.users || []).find((u) => u.id === userId)!;
+    const savedIds = new Set(upserted.map((r: any) => r.id));
+    const addedGames = (user?.effectiveGames || []).filter((g) => savedIds.has(g.id));
+
+    return { status: 200 as const, addedGames, user, state };
+  });
+}
+
+export async function updateUserEffectiveGameSupabase(
+  userId: string,
+  gameId: string,
+  patch: any,
+  actor: AuthenticatedActor
+) {
+  if (!isUuid(userId) || !isUuid(gameId)) {
+    return { status: 404 as const, error: 'Jogo ou usuário não encontrado.' };
+  }
+  if (actor.id !== userId && actor.role !== 'SUPER_ADMIN') {
+    return { status: 403 as const, error: 'Você só pode editar seus próprios jogos.' };
+  }
+
+  return withUserWriteLock(userId, async () => {
+    const sb = getSupabaseAdmin();
+    const { data: existing, error: findErr } = await sb
+      .from('user_effective_games')
+      .select('*')
+      .eq('id', gameId)
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (findErr) throw new Error(findErr.message);
+    if (!existing) {
+      return { status: 404 as const, error: 'Jogo não encontrado no banco de dados.' };
+    }
+
+    const updatePayload: Record<string, any> = {};
+    if (patch?.status !== undefined) {
+      if (!['ELABORADO', 'A_FAZER', 'FEITO'].includes(patch.status)) {
+        return { status: 400 as const, error: 'Status de jogo inválido.' };
+      }
+      updatePayload.status = patch.status;
+    }
+    if (patch?.label !== undefined) {
+      updatePayload.label = String(patch.label).trim().slice(0, 140);
+    }
+    if (patch?.contestNumber !== undefined) {
+      updatePayload.contest_number = String(patch.contestNumber).trim().slice(0, 40);
+    }
+    if (patch?.lotericaReceiptCode !== undefined) {
+      updatePayload.loterica_receipt_code = patch.lotericaReceiptCode
+        ? String(patch.lotericaReceiptCode).trim().slice(0, 80)
+        : null;
+    }
+    if (Array.isArray(patch?.numbers)) {
+      const cfg = LOTTERY_CONFIGS[existing.lottery_type as LotteryType] || LOTTERY_CONFIGS.MEGA_SENA;
+      const cleanNums: number[] = Array.from(
+        new Set<number>(
+          patch.numbers
+            .map((n: any) => Math.trunc(Number(n)))
+            .filter((n: number) => Number.isFinite(n) && n >= 0 && n <= Math.max(99, cfg.totalPoolNumbers))
+        )
+      ).sort((a, b) => a - b);
+      if (cleanNums.length < cfg.minNumbers || cleanNums.length > cfg.maxNumbers) {
+        return {
+          status: 400 as const,
+          error: `Selecione entre ${cfg.minNumbers} e ${cfg.maxNumbers} dezenas para ${cfg.name}.`,
+        };
+      }
+      updatePayload.numbers = cleanNums;
+      const pInfo = cfg.priceTable[cleanNums.length] || cfg.priceTable[cfg.minNumbers];
+      updatePayload.cost =
+        patch?.cost !== undefined && Number.isFinite(Number(patch.cost)) && Number(patch.cost) >= 0
+          ? Number(Number(patch.cost).toFixed(2))
+          : Number((pInfo?.price ?? existing.cost ?? cfg.baseSimpleBetPrice).toFixed(2));
+    } else if (patch?.cost !== undefined && Number.isFinite(Number(patch.cost)) && Number(patch.cost) >= 0) {
+      updatePayload.cost = Number(Number(patch.cost).toFixed(2));
+    }
+
+    if (Object.keys(updatePayload).length === 0) {
+      return { status: 400 as const, error: 'Nenhuma alteração informada.' };
+    }
+
+    const { error: updErr } = await sb
+      .from('user_effective_games')
+      .update(updatePayload)
+      .eq('id', gameId)
+      .eq('user_id', userId);
+
+    if (updErr) {
+      throw new Error(`Falha ao atualizar jogo no Supabase: ${updErr.message}`);
+    }
+
+    const state = await fetchFullDatabaseState(actor);
+    const user = (state.users || []).find((u) => u.id === userId)!;
+    const game = (user?.effectiveGames || []).find((g) => g.id === gameId);
+    return { status: 200 as const, game, user, state };
+  });
+}
+
+export async function deleteUserEffectiveGameSupabase(
+  userId: string,
+  gameId: string,
+  actor: AuthenticatedActor
+) {
+  if (!isUuid(userId) || !isUuid(gameId)) {
+    return { status: 404 as const, error: 'Jogo ou usuário não encontrado.' };
+  }
+  if (actor.id !== userId && actor.role !== 'SUPER_ADMIN') {
+    return { status: 403 as const, error: 'Você só pode excluir seus próprios jogos.' };
+  }
+
+  return withUserWriteLock(userId, async () => {
+    const sb = getSupabaseAdmin();
+    const { error: delErr } = await sb
+      .from('user_effective_games')
+      .delete()
+      .eq('id', gameId)
+      .eq('user_id', userId);
+
+    if (delErr) {
+      throw new Error(`Falha ao excluir jogo no Supabase: ${delErr.message}`);
+    }
+
+    const state = await fetchFullDatabaseState(actor);
+    const user = (state.users || []).find((u) => u.id === userId)!;
+    return { status: 200 as const, ok: true, user, state };
+  });
+}
+
 export async function updateUserSupabase(
   userId: string,
   body: any,
   actor: AuthenticatedActor
 ) {
-  const sb = getSupabaseAdmin();
   if (!isUuid(userId)) {
     return { status: 404 as const, error: 'Usuário não encontrado.' };
   }
@@ -1073,119 +1395,150 @@ export async function updateUserSupabase(
     return { status: 403 as const, error: 'Você só pode editar seu próprio perfil.' };
   }
 
-  const { data: current, error: findErr } = await sb
-    .from('profiles')
-    .select('*')
-    .eq('id', userId)
-    .maybeSingle();
+  return withUserWriteLock(userId, async () => {
+    const sb = getSupabaseAdmin();
+    const { data: current, error: findErr } = await sb
+      .from('profiles')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle();
 
-  if (findErr) throw new Error(findErr.message);
-  if (!current) {
-    return { status: 404 as const, error: 'Usuário não encontrado.' };
-  }
-
-  const updatedName = body.name ? String(body.name).trim() : current.name;
-  const initials = computeInitials(updatedName, current.avatar_initials || 'US');
-
-  const profilePatch: Record<string, any> = {
-    name: updatedName,
-    avatar_initials: initials,
-  };
-  if (body.username !== undefined) profilePatch.username = body.username || null;
-  if (body.whatsapp !== undefined) profilePatch.whatsapp = String(body.whatsapp || '').trim();
-  if (body.cpf !== undefined) profilePatch.cpf = String(body.cpf || '').trim() || null;
-  if (body.email !== undefined) profilePatch.email = String(body.email || '').trim().toLowerCase();
-  if (body.companyName !== undefined) profilePatch.company_name = String(body.companyName || '').trim();
-  if (body.jobTitle !== undefined) profilePatch.job_title = String(body.jobTitle || 'Usuário').trim();
-  if (body.pixKey !== undefined) profilePatch.pix_key = String(body.pixKey || '').trim();
-  if (body.monthlySpendingLimit !== undefined) {
-    profilePatch.monthly_spending_limit = Math.max(0, Number(body.monthlySpendingLimit) || 0);
-  }
-  if (Array.isArray(body.favoriteLotteries)) {
-    profilePatch.favorite_lotteries = body.favoriteLotteries;
-  }
-
-  const { error: updErr } = await sb.from('profiles').update(profilePatch).eq('id', userId);
-  if (updErr) throw new Error(updErr.message);
-
-  // Sync favoriteNumbers (supports both canonical favoriteNumbers and legacy favoriteNumbersByLottery)
-  const favNumsPayload = body.favoriteNumbers ?? body.favoriteNumbersByLottery;
-  if (favNumsPayload && typeof favNumsPayload === 'object') {
-    const entries = Object.entries(favNumsPayload);
-    for (const [lotType, nums] of entries) {
-      if (lotType in LOTTERY_CONFIGS && Array.isArray(nums)) {
-        await sb.from('user_favorite_numbers').upsert(
-          {
-            user_id: userId,
-            lottery_type: lotType,
-            numbers: nums.map(Number),
-          },
-          { onConflict: 'user_id,lottery_type' }
-        );
-      }
+    if (findErr) throw new Error(findErr.message);
+    if (!current) {
+      return { status: 404 as const, error: 'Usuário não encontrado.' };
     }
-  }
 
-  // Sync favoriteGames
-  if (Array.isArray(body.favoriteGames)) {
-    await sb.from('user_favorite_games').delete().eq('user_id', userId);
-    if (body.favoriteGames.length > 0) {
-      const rows = body.favoriteGames
-        .filter((g: any) => Array.isArray(g.numbers) && g.numbers.length > 0)
-        .map((g: any) => ({
-          ...(isUuid(g.id) ? { id: g.id } : {}),
-          user_id: userId,
-          label: String(g.label || 'Jogo Favorito'),
-          lottery_type: g.lotteryType || 'MEGA_SENA',
-          numbers: g.numbers.map(Number),
-        }));
-      if (rows.length > 0) {
-        const { error: fgErr } = await sb.from('user_favorite_games').insert(rows);
-        if (fgErr) throw new Error(fgErr.message);
-      }
-    }
-  }
+    const updatedName = body.name ? String(body.name).trim() : current.name;
+    const initials = computeInitials(updatedName, current.avatar_initials || 'US');
 
-  // Sync effectiveGames (Meus Jogos: ELABORADO / A_FAZER / FEITO)
-  if (Array.isArray(body.effectiveGames)) {
-    await sb.from('user_effective_games').delete().eq('user_id', userId);
-    if (body.effectiveGames.length > 0) {
-      const rows = body.effectiveGames
-        .filter((g: any) => Array.isArray(g.numbers) && g.numbers.length > 0)
-        .map((g: any) => ({
-          ...(isUuid(g.id) ? { id: g.id } : {}),
-          user_id: userId,
-          label: String(g.label || 'Meu Jogo'),
-          lottery_type: g.lotteryType || 'MEGA_SENA',
-          contest_mode: g.contestMode === 'SPECIAL' ? 'SPECIAL' : 'REGULAR',
-          contest_number: String(g.contestNumber || 'Atual'),
-          numbers: g.numbers.map(Number),
-          cost: Math.max(0, Number(g.cost) || 0),
-          status: ['ELABORADO', 'A_FAZER', 'FEITO'].includes(g.status) ? g.status : 'ELABORADO',
-          loterica_receipt_code: g.lotericaReceiptCode || null,
-        }));
-      if (rows.length > 0) {
-        const { error: egErr } = await sb.from('user_effective_games').insert(rows);
-        if (egErr) throw new Error(egErr.message);
-      }
-    }
-  }
-
-  // Sync participant details for this user
-  await sb
-    .from('pool_participants')
-    .update({
+    const profilePatch: Record<string, any> = {
       name: updatedName,
-      email: profilePatch.email ?? current.email,
-      whatsapp: profilePatch.whatsapp ?? current.whatsapp,
-      department: profilePatch.job_title ?? current.job_title,
-      pix_key: profilePatch.pix_key ?? current.pix_key,
-    })
-    .eq('user_id', userId);
+      avatar_initials: initials,
+    };
+    if (body.username !== undefined) profilePatch.username = body.username || null;
+    if (body.whatsapp !== undefined) profilePatch.whatsapp = String(body.whatsapp || '').trim();
+    if (body.cpf !== undefined) profilePatch.cpf = String(body.cpf || '').trim() || null;
+    if (body.email !== undefined) profilePatch.email = String(body.email || '').trim().toLowerCase();
+    if (body.companyName !== undefined) profilePatch.company_name = String(body.companyName || '').trim();
+    if (body.jobTitle !== undefined) profilePatch.job_title = String(body.jobTitle || 'Usuário').trim();
+    if (body.pixKey !== undefined) profilePatch.pix_key = String(body.pixKey || '').trim();
+    if (body.monthlySpendingLimit !== undefined) {
+      profilePatch.monthly_spending_limit = Math.max(0, Number(body.monthlySpendingLimit) || 0);
+    }
+    if (Array.isArray(body.favoriteLotteries)) {
+      profilePatch.favorite_lotteries = body.favoriteLotteries;
+    }
 
-  const state = await fetchFullDatabaseState(actor);
-  const user = (state.users || []).find((u) => u.id === userId)!;
-  return { status: 200 as const, user, state };
+    const { error: updErr } = await sb.from('profiles').update(profilePatch).eq('id', userId);
+    if (updErr) throw new Error(updErr.message);
+
+    // Sync favoriteNumbers (supports both canonical favoriteNumbers and legacy favoriteNumbersByLottery)
+    const favNumsPayload = body.favoriteNumbers ?? body.favoriteNumbersByLottery;
+    if (favNumsPayload && typeof favNumsPayload === 'object') {
+      const entries = Object.entries(favNumsPayload);
+      for (const [lotType, nums] of entries) {
+        if (lotType in LOTTERY_CONFIGS && Array.isArray(nums)) {
+          const { error: fnErr } = await sb.from('user_favorite_numbers').upsert(
+            {
+              user_id: userId,
+              lottery_type: lotType,
+              numbers: nums.map(Number),
+            },
+            { onConflict: 'user_id,lottery_type' }
+          );
+          if (fnErr) throw new Error(`Falha ao salvar dezenas favoritas: ${fnErr.message}`);
+        }
+      }
+    }
+
+    // Sync favoriteGames (NON-DESTRUCTIVE: upsert first, then delete only removed IDs)
+    if (Array.isArray(body.favoriteGames)) {
+      const { data: existingFavs, error: existingFavErr } = await sb
+        .from('user_favorite_games')
+        .select('id')
+        .eq('user_id', userId);
+      if (existingFavErr) throw new Error(existingFavErr.message);
+
+      const rows = body.favoriteGames
+        .filter((g: any) => Array.isArray(g?.numbers) && g.numbers.length > 0)
+        .map((g: any) => ({
+          id: isUuid(g.id) ? String(g.id).trim() : crypto.randomUUID(),
+          user_id: userId,
+          label: String(g.label || 'Jogo Favorito').trim().slice(0, 140),
+          lottery_type: g.lotteryType in LOTTERY_CONFIGS ? g.lotteryType : 'MEGA_SENA',
+          numbers: g.numbers.map(Number),
+        }));
+
+      if (rows.length > 0) {
+        const { error: fgErr } = await sb
+          .from('user_favorite_games')
+          .upsert(rows, { onConflict: 'id' });
+        if (fgErr) throw new Error(`Falha ao salvar jogos favoritos: ${fgErr.message}`);
+      }
+
+      const keepIds = new Set(rows.map((r: { id: string }) => r.id));
+      const idsToDelete = (existingFavs || [])
+        .map((r: any) => r.id)
+        .filter((id: string) => !keepIds.has(id));
+      if (idsToDelete.length > 0) {
+        const { error: delFavErr } = await sb
+          .from('user_favorite_games')
+          .delete()
+          .eq('user_id', userId)
+          .in('id', idsToDelete);
+        if (delFavErr) throw new Error(delFavErr.message);
+      }
+    }
+
+    // Sync effectiveGames (NON-DESTRUCTIVE: upsert first, then delete only removed IDs)
+    if (Array.isArray(body.effectiveGames)) {
+      const { data: existingEffs, error: existingEffErr } = await sb
+        .from('user_effective_games')
+        .select('id')
+        .eq('user_id', userId);
+      if (existingEffErr) throw new Error(existingEffErr.message);
+
+      const rows = body.effectiveGames
+        .map((g: any) => sanitizeEffectiveGameRow(g, userId))
+        .filter((r: any): r is NonNullable<typeof r> => r !== null);
+
+      if (rows.length > 0) {
+        const { error: egErr } = await sb
+          .from('user_effective_games')
+          .upsert(rows, { onConflict: 'id' });
+        if (egErr) throw new Error(`Falha ao salvar Meus Jogos no Supabase: ${egErr.message}`);
+      }
+
+      const keepIds = new Set(rows.map((r: { id: string }) => r.id));
+      const idsToDelete = (existingEffs || [])
+        .map((r: any) => r.id)
+        .filter((id: string) => !keepIds.has(id));
+      if (idsToDelete.length > 0) {
+        const { error: delEffErr } = await sb
+          .from('user_effective_games')
+          .delete()
+          .eq('user_id', userId)
+          .in('id', idsToDelete);
+        if (delEffErr) throw new Error(delEffErr.message);
+      }
+    }
+
+    // Sync participant details for this user
+    await sb
+      .from('pool_participants')
+      .update({
+        name: updatedName,
+        email: profilePatch.email ?? current.email,
+        whatsapp: profilePatch.whatsapp ?? current.whatsapp,
+        department: profilePatch.job_title ?? current.job_title,
+        pix_key: profilePatch.pix_key ?? current.pix_key,
+      })
+      .eq('user_id', userId);
+
+    const state = await fetchFullDatabaseState(actor);
+    const user = (state.users || []).find((u) => u.id === userId)!;
+    return { status: 200 as const, user, state };
+  });
 }
 
 export async function createCompanyAndPoolSupabase(

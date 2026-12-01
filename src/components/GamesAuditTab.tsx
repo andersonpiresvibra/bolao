@@ -54,11 +54,11 @@ interface GamesAuditTabProps {
   auditLogs: AuditLog[];
   userRole: UserRole;
   onSelectCompanyTenant: (companyId: string) => void;
-  onAddGames: (games: any[]) => Promise<void>;
+  onAddGames: (games: any[]) => Promise<boolean>;
   onCreateSuggestion: (payload: {
     numbers: number[];
     rationale: string;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   onSuggestionAction: (
     suggestionId: string,
     action: 'VOTE' | 'APPROVE_GAME' | 'EDIT_NUMBERS',
@@ -66,7 +66,7 @@ interface GamesAuditTabProps {
     equivalentSimpleBets?: number,
     numbers?: number[],
     rationale?: string
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   onUpdateDrawnNumbers: (
     poolId: string,
     drawnNumbers: number[],
@@ -275,8 +275,9 @@ export const GamesAuditTab: React.FC<GamesAuditTabProps> = ({
     if (palpiteNumbers.length < lotteryConfig.minNumbers) return;
     setSubmittingGame(true);
     try {
+      let saved = false;
       if (editingSuggestionId) {
-        await onSuggestionAction(
+        saved = await onSuggestionAction(
           editingSuggestionId,
           'EDIT_NUMBERS',
           undefined,
@@ -285,17 +286,19 @@ export const GamesAuditTab: React.FC<GamesAuditTabProps> = ({
           palpiteRationale.trim() ||
             `Jogo atualizado por ${currentUser.name} (${palpiteNumbers.length} dezenas).`
         );
-        setEditingSuggestionId(null);
+        if (saved) setEditingSuggestionId(null);
       } else {
-        await onCreateSuggestion({
+        saved = await onCreateSuggestion({
           numbers: palpiteNumbers,
           rationale:
             palpiteRationale.trim() ||
             `Jogo elaborado por ${currentUser.name}.`,
         });
       }
-      setPalpiteNumbers([]);
-      setPalpiteRationale('');
+      if (saved) {
+        setPalpiteNumbers([]);
+        setPalpiteRationale('');
+      }
     } finally {
       setSubmittingGame(false);
     }
@@ -309,7 +312,7 @@ export const GamesAuditTab: React.FC<GamesAuditTabProps> = ({
     };
     setSubmittingGame(true);
     try {
-      await onAddGames([
+      const saved = await onAddGames([
         {
           gameMode:
             palpiteNumbers.length > lotteryConfig.minNumbers
@@ -325,8 +328,10 @@ export const GamesAuditTab: React.FC<GamesAuditTabProps> = ({
             currentUser.avatarInitials || getInitialsFromName(currentUser.name),
         },
       ]);
-      setPalpiteNumbers([]);
-      setPalpiteRationale('');
+      if (saved) {
+        setPalpiteNumbers([]);
+        setPalpiteRationale('');
+      }
     } finally {
       setSubmittingGame(false);
     }
