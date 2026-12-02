@@ -328,12 +328,14 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
   const [genBalanceParity, setGenBalanceParity] = useState<boolean>(
     initialGenCache?.balanceParity ?? true
   );
-  const [genWorkspaceTab, setGenWorkspaceTab] = useState<'GERADOR' | 'QUADRO'>('GERADOR');
+  const [genWorkspaceTab, setGenWorkspaceTab] = useState<'QUADRO' | 'ESTATISTICAS'>('QUADRO');
   const [genBoardMode, setGenBoardMode] = useState<'SELECT' | 'EXCLUDE'>('SELECT');
   const [savingDirectBoardGame, setSavingDirectBoardGame] = useState(false);
   const [lastSavedBoardSig, setLastSavedBoardSig] = useState<string | null>(null);
+  const [sessionSavedRealizadosCount, setSessionSavedRealizadosCount] = useState(0);
+  const [lastSessionSavedNumbers, setLastSessionSavedNumbers] = useState<number[] | null>(null);
   const [genSwipeStep, setGenSwipeStep] = useState<number>(
-    Math.max(0, Math.min(3, initialGenCache?.swipeStep ?? 0))
+    Math.max(0, Math.min(4, initialGenCache?.swipeStep ?? 0))
   );
   const swipeContainerRef = useRef<HTMLDivElement | null>(null);
   const generatedResultsRef = useRef<HTMLDivElement | null>(null);
@@ -389,7 +391,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
   }, [participants, currentUser.cpf, currentUser.name]);
 
   const scrollToSwipeStep = (stepIdx: number) => {
-    const clamped = Math.max(0, Math.min(3, stepIdx));
+    const clamped = Math.max(0, Math.min(4, stepIdx));
     setGenSwipeStep(clamped);
     const container = swipeContainerRef.current;
     if (container) {
@@ -408,20 +410,20 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleBackToGeradorTab = (targetStep?: number) => {
+  const handleOpenEstatisticasTab = (targetStep?: number) => {
     if (typeof targetStep === 'number') {
-      setGenSwipeStep(Math.max(0, Math.min(3, targetStep)));
+      setGenSwipeStep(Math.max(0, Math.min(4, targetStep)));
     }
-    setGenWorkspaceTab('GERADOR');
+    setGenWorkspaceTab('ESTATISTICAS');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   useEffect(() => {
-    if (!isGeneratorToolOpen || genWorkspaceTab !== 'GERADOR') return;
+    if (!isGeneratorToolOpen || genWorkspaceTab !== 'ESTATISTICAS') return;
     const rafId = window.requestAnimationFrame(() => {
       const container = swipeContainerRef.current;
       if (!container) return;
-      const clamped = Math.max(0, Math.min(3, genSwipeStep));
+      const clamped = Math.max(0, Math.min(4, genSwipeStep));
       const cardEl = container.children[clamped] as HTMLElement | undefined;
       if (cardEl) {
         container.scrollTo({
@@ -543,8 +545,10 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
     setGenStep1Pending([]);
     setGenStep3Pending([]);
     setLastSavedBoardSig(null);
+    setSessionSavedRealizadosCount(0);
+    setLastSessionSavedNumbers(null);
     setGenBoardMode('SELECT');
-    setGenWorkspaceTab('GERADOR');
+    setGenWorkspaceTab('QUADRO');
 
     if (isSwitching) {
       const cfg = LOTTERY_CONFIGS[genLotteryType];
@@ -563,7 +567,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
           if (typeof cached.hotPercentage === 'number') setGenHotPercentage(cached.hotPercentage);
           if (typeof cached.balanceParity === 'boolean') setGenBalanceParity(cached.balanceParity);
           if (typeof cached.swipeStep === 'number') {
-            setGenSwipeStep(Math.max(0, Math.min(3, cached.swipeStep)));
+            setGenSwipeStep(Math.max(0, Math.min(4, cached.swipeStep)));
           }
         } else {
           setGenDozensCount(cfg.minNumbers);
@@ -940,9 +944,9 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
   const handleSaveFinalBoardDirect = async (selectedNumbers: number[]) => {
     const cfg = LOTTERY_CONFIGS[genLotteryType];
     if (savingDirectBoardGame) return;
-    if (selectedNumbers.length !== genDozensCount) {
+    if (selectedNumbers.length < cfg.minNumbers || selectedNumbers.length > cfg.maxNumbers) {
       onNotify?.(
-        `Marque exatamente ${genDozensCount} dezenas (ou clique em Completar) para salvar este jogo.`,
+        `Selecione ao menos ${cfg.minNumbers} dezenas (até ${cfg.maxNumbers}) da ${cfg.name} para concluir este jogo.`,
         true
       );
       return;
@@ -951,8 +955,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
     setSavingDirectBoardGame(true);
     try {
       const sorted = [...selectedNumbers].sort((a, b) => a - b);
-      const pInfo = cfg.priceTable[sorted.length] || cfg.priceTable[cfg.minNumbers];
-      const cost = pInfo?.price ?? cfg.baseSimpleBetPrice;
+      const cost = getOfficialLotteryBetPrice(genLotteryType, sorted.length);
       const contestNum =
         lotteryStats.nextContest?.contestNumber ||
         lotteryStats.latestContest?.contestNumber ||
@@ -966,7 +969,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
         contestMode: genContestMode,
         numbers: sorted,
         cost,
-        status: 'ELABORADO',
+        status: 'FEITO',
         contestNumber: contestNum,
         createdAt: new Date().toISOString(),
       };
@@ -974,10 +977,17 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
       const saved = await onAddEffectiveGames([newEff]);
       if (!saved) return;
 
-      const sig = `${genLotteryType}:${sorted.join('-')}`;
-      setLastSavedBoardSig(sig);
+      // Limpa o seletor de dezenas imediatamente e mantém o jogador na tela atual para novas combinações
+      setGenStep1Fixed([]);
+      setGenFixedNumbers([]);
+      setGenSelectedFavNumbers([]);
+      setGenStep1Pending([]);
+      setGenStep3Pending([]);
+      setLastSavedBoardSig(null);
+      setSessionSavedRealizadosCount((prev) => prev + 1);
+      setLastSessionSavedNumbers(sorted);
       onNotify?.(
-        `Jogo da ${modName} (${sorted.length} DZ) salvo no banco de dados em Meus Jogos!`
+        `Jogo da ${modName} (${sorted.length} DZ · ${formatCurrencyBRL(cost)}) salvo em Jogos Realizados! Seletor limpo para nova combinação.`
       );
     } finally {
       setSavingDirectBoardGame(false);
@@ -2578,9 +2588,13 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                               setGenFixedNumbers([]);
                               setGenExcludedNumbers([]);
                               setGenStep3Pending([]);
+                              setGenDozensCount(cfg.minNumbers);
                               setLastSavedBoardSig(null);
+                              setSessionSavedRealizadosCount(0);
+                              setLastSessionSavedNumbers(null);
+                              setGenBoardMode('SELECT');
                               setGenSwipeStep(0);
-                              setGenWorkspaceTab('GERADOR');
+                              setGenWorkspaceTab('QUADRO');
                               setIsGeneratorToolOpen(true);
                             }}
                             className={`group relative w-48 h-48 rounded-[12px] overflow-hidden border-2 text-white shadow-md hover:shadow-xl active:scale-[0.98] transition-all flex flex-col items-center justify-between p-4 cursor-pointer ${createGameCardColorByLottery[activeLt]}`}
@@ -2785,10 +2799,11 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                           'Toque nas suas dezenas favoritas cadastradas para incluí-las nesta aposta.',
                           'Escolha dezenas avulsas na grade para o jogo ou deixe o gerador completar.',
                           'Defina a proporção de dezenas quentes/frias e o equilíbrio de pares/ímpares.',
+                          'Toque nas dezenas mais repetidas ou mais atrasadas dos últimos sorteios para incluí-las.',
                         ];
-                        const phaseShortLabels = ['Sorteios', 'Favoritas', 'Grade', 'Perfil'];
+                        const phaseShortLabels = ['Sorteios', 'Favoritas', 'Grade', 'Perfil', 'Repetidas'];
                         const currentStepInstruction =
-                          stepInstructions[Math.min(genSwipeStep, 3)] || stepInstructions[0];
+                          stepInstructions[Math.min(genSwipeStep, 4)] || stepInstructions[0];
                         const hasAnySelectionOrExclusion =
                           genStep1Fixed.length > 0 ||
                           genStep1Excluded.length > 0 ||
@@ -2812,50 +2827,18 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
 
                         return (
                           <div className="space-y-3">
-                            {/* BARRA DE ABAS FIXA: ESQUERDA (GERADOR DE JOGOS) | DIREITA (QUADRO DE DEZENAS) */}
+                            {/* BARRA DE ABAS FIXA: ESQUERDA (QUADRO DE DEZENAS) | DIREITA (ESTATÍSTICAS) */}
                             <div
                               role="tablist"
-                              aria-label="Etapas de criação de jogos"
+                              aria-label="Seções de criação de jogos"
                               className="sticky top-[126px] z-10 -mx-4 bg-white border-b border-[#E2E8F0] shadow-xs grid grid-cols-2"
                             >
                               <button
                                 type="button"
                                 role="tab"
-                                aria-selected={genWorkspaceTab === 'GERADOR'}
-                                onClick={() => setGenWorkspaceTab('GERADOR')}
-                                className={`relative min-h-[46px] px-2.5 flex items-center justify-center gap-1.5 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                                  genWorkspaceTab === 'GERADOR'
-                                    ? 'text-[#0F172A] bg-[#F8FAFC]'
-                                    : 'text-[#64748B] hover:text-[#334155] bg-white'
-                                }`}
-                              >
-                                <Sparkles
-                                  className="w-3.5 h-3.5 shrink-0"
-                                  style={
-                                    genWorkspaceTab === 'GERADOR'
-                                      ? { color: cfg.accentColor }
-                                      : undefined
-                                  }
-                                />
-                                <span>Gerador de Jogos</span>
-                                <span className="font-mono-tabular text-[10px] font-bold text-[#64748B]">
-                                  {Math.min(genSwipeStep, 3) + 1}/4
-                                </span>
-                                {genWorkspaceTab === 'GERADOR' && (
-                                  <span
-                                    aria-hidden="true"
-                                    style={{ backgroundColor: cfg.accentColor }}
-                                    className="absolute bottom-0 left-0 right-0 h-[3px]"
-                                  />
-                                )}
-                              </button>
-
-                              <button
-                                type="button"
-                                role="tab"
                                 aria-selected={genWorkspaceTab === 'QUADRO'}
                                 onClick={handleGoToQuadroDeDezenas}
-                                className={`relative min-h-[46px] px-2.5 flex items-center justify-center gap-1.5 text-xs font-extrabold border-l border-[#E2E8F0] transition-colors cursor-pointer whitespace-nowrap ${
+                                className={`relative min-h-[46px] px-2.5 flex items-center justify-center gap-1.5 text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
                                   genWorkspaceTab === 'QUADRO'
                                     ? 'text-[#0F172A] bg-[#F8FAFC]'
                                     : 'text-[#64748B] hover:text-[#334155] bg-white'
@@ -2873,7 +2856,8 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                 {(allChosenNumbers.length > 0 || allEliminatedNumbers.length > 0) && (
                                   <span
                                     className={`font-mono-tabular text-[10px] font-extrabold ${
-                                      allChosenNumbers.length === genDozensCount
+                                      allChosenNumbers.length >= cfg.minNumbers &&
+                                      allChosenNumbers.length <= genDozensCount
                                         ? 'text-[#008B47]'
                                         : 'text-[#475569]'
                                     }`}
@@ -2889,16 +2873,52 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                   />
                                 )}
                               </button>
+
+                              <button
+                                type="button"
+                                role="tab"
+                                aria-selected={genWorkspaceTab === 'ESTATISTICAS'}
+                                onClick={() => handleOpenEstatisticasTab()}
+                                className={`relative min-h-[46px] px-2.5 flex items-center justify-center gap-1.5 text-xs font-extrabold border-l border-[#E2E8F0] transition-colors cursor-pointer whitespace-nowrap ${
+                                  genWorkspaceTab === 'ESTATISTICAS'
+                                    ? 'text-[#0F172A] bg-[#F8FAFC]'
+                                    : 'text-[#64748B] hover:text-[#334155] bg-white'
+                                }`}
+                              >
+                                <TrendingUp
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={
+                                    genWorkspaceTab === 'ESTATISTICAS'
+                                      ? { color: cfg.accentColor }
+                                      : undefined
+                                  }
+                                />
+                                <span>Estatísticas</span>
+                                <span className="font-mono-tabular text-[10px] font-bold text-[#64748B]">
+                                  {Math.min(genSwipeStep, 4) + 1}/5
+                                </span>
+                                {genWorkspaceTab === 'ESTATISTICAS' && (
+                                  <span
+                                    aria-hidden="true"
+                                    style={{ backgroundColor: cfg.accentColor }}
+                                    className="absolute bottom-0 left-0 right-0 h-[3px]"
+                                  />
+                                )}
+                              </button>
                             </div>
 
                             {/* =============================================================== */}
-                            {/* ABA DA ESQUERDA: GERADOR DE JOGOS (4 FASES + TABELA ESTATÍSTICA) */}
+                            {/* ABA DA DIREITA: ESTATÍSTICAS (5 ABAS: SORTEIOS..REPETIDAS)      */}
                             {/* =============================================================== */}
-                            {genWorkspaceTab === 'GERADOR' && (
+                            {genWorkspaceTab === 'ESTATISTICAS' && (
                               <div role="tabpanel" className="space-y-3">
-                                {/* Barra de progresso das 4 fases + instrução contextual */}
+                                {/* Barra de abas das 5 estatísticas + instrução contextual */}
                                 <div className="space-y-2 pt-0.5">
-                                  <div className="grid grid-cols-4 gap-1.5">
+                                  <div
+                                    role="tablist"
+                                    aria-label="Abas de estatísticas"
+                                    className="grid grid-cols-5 gap-1"
+                                  >
                                     {phaseShortLabels.map((label, idx) => {
                                       const isActivePhase = genSwipeStep === idx;
                                       const isCompletedPhase = genSwipeStep > idx;
@@ -2906,13 +2926,15 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                         <button
                                           key={label}
                                           type="button"
+                                          role="tab"
+                                          aria-selected={isActivePhase}
                                           onClick={() => scrollToSwipeStep(idx)}
                                           style={
                                             isActivePhase
                                               ? { backgroundColor: cfg.accentColor }
                                               : undefined
                                           }
-                                          className={`h-8 px-1.5 rounded-[5px] text-[11px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                                          className={`h-8 px-1 sm:px-1.5 rounded-[5px] text-[10px] sm:text-[11px] font-bold flex items-center justify-center gap-0.5 sm:gap-1 transition-colors cursor-pointer whitespace-nowrap ${
                                             isActivePhase
                                               ? 'text-white shadow-2xs'
                                               : isCompletedPhase
@@ -2920,7 +2942,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                                 : 'bg-white border border-[#E2E8F0] text-[#64748B]'
                                           }`}
                                         >
-                                          <span className="font-mono-tabular text-[10px]">
+                                          <span className="hidden sm:inline font-mono-tabular text-[10px]">
                                             {idx + 1}.
                                           </span>
                                           <span>{label}</span>
@@ -2945,14 +2967,14 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                   </div>
                                 </div>
 
-                                {/* CARROSSEL SWIPE HORIZONTAL (4 FASES DO GERADOR DE JOGOS) */}
+                                {/* CARROSSEL SWIPE HORIZONTAL (5 ABAS DE ESTATÍSTICAS) */}
                                 <div
                                   ref={swipeContainerRef}
                                   onScroll={(e) => {
                                     const el = e.currentTarget;
                                     if (!el.clientWidth) return;
                                     const idx = Math.round(el.scrollLeft / el.clientWidth);
-                                    if (idx >= 0 && idx <= 3 && idx !== genSwipeStep) {
+                                    if (idx >= 0 && idx <= 4 && idx !== genSwipeStep) {
                                       setGenSwipeStep(idx);
                                     }
                                   }}
@@ -3482,113 +3504,6 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                       </div>
                                     </div>
                                   </div>
-
-                                  <div className="grid grid-cols-2 gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setGenMixPreset('BALANCED');
-                                        setGenHotPercentage(50);
-                                      }}
-                                      className={`h-8 px-2 rounded-[5px] text-[11px] font-bold transition-colors cursor-pointer ${
-                                        genMixPreset === 'BALANCED'
-                                          ? 'bg-[#005CA9] text-white'
-                                          : 'bg-[#F1F5F9] text-[#5F6C7B]'
-                                      }`}
-                                    >
-                                      Equilibrado (50% / 50%)
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setGenMixPreset('HOT_FOCUS');
-                                        setGenHotPercentage(80);
-                                      }}
-                                      className={`h-8 px-2 rounded-[5px] text-[11px] font-bold transition-colors cursor-pointer ${
-                                        genMixPreset === 'HOT_FOCUS'
-                                          ? 'bg-[#D97706] text-white'
-                                          : 'bg-[#F1F5F9] text-[#5F6C7B]'
-                                      }`}
-                                    >
-                                      Mais Quentes (80%)
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setGenMixPreset('COLD_FOCUS');
-                                        setGenHotPercentage(20);
-                                      }}
-                                      className={`h-8 px-2 rounded-[5px] text-[11px] font-bold transition-colors cursor-pointer ${
-                                        genMixPreset === 'COLD_FOCUS'
-                                          ? 'bg-[#005CA9] text-white'
-                                          : 'bg-[#F1F5F9] text-[#5F6C7B]'
-                                      }`}
-                                    >
-                                      Mais Frias (80%)
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setGenMixPreset('PURE_RANDOM');
-                                      }}
-                                      className={`h-8 px-2 rounded-[5px] text-[11px] font-bold transition-colors cursor-pointer ${
-                                        genMixPreset === 'PURE_RANDOM'
-                                          ? 'bg-[#333E48] text-white'
-                                          : 'bg-[#F1F5F9] text-[#5F6C7B]'
-                                      }`}
-                                    >
-                                      Aleatório Livre
-                                    </button>
-                                  </div>
-
-                                  {genMixPreset !== 'PURE_RANDOM' && (
-                                    <div className="space-y-1">
-                                      <div className="flex items-center justify-between text-[11px] font-bold">
-                                        <span className="text-[#D97706] flex items-center gap-1 font-mono-tabular">
-                                          <Flame className="w-3.5 h-3.5" />
-                                          {genHotPercentage}% Quentes
-                                        </span>
-                                        <span className="text-[#005CA9] flex items-center gap-1 font-mono-tabular">
-                                          {100 - genHotPercentage}% Frias
-                                          <Snowflake className="w-3.5 h-3.5" />
-                                        </span>
-                                      </div>
-
-                                      <input
-                                        type="range"
-                                        min={0}
-                                        max={100}
-                                        step={10}
-                                        value={genHotPercentage}
-                                        onChange={(e) => {
-                                          setGenHotPercentage(Number(e.target.value));
-                                          setGenMixPreset('CUSTOM');
-                                        }}
-                                        className="w-full accent-[#005CA9] cursor-pointer"
-                                      />
-                                    </div>
-                                  )}
-
-                                  {/* Equilíbrio Pares / Ímpares */}
-                                  <div className="pt-2 border-t border-[#EDF2F7] flex items-center justify-between gap-2">
-                                    <span className="text-[11px] font-semibold text-[#334155]">
-                                      Equilibrar Pares e Ímpares automaticamente
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => setGenBalanceParity((prev) => !prev)}
-                                      className={`h-7 px-2.5 rounded-[5px] text-[10px] font-bold transition-colors cursor-pointer shrink-0 ${
-                                        genBalanceParity
-                                          ? 'bg-[#008B47] text-white'
-                                          : 'bg-[#E2E8F0] text-[#64748B]'
-                                      }`}
-                                    >
-                                      {genBalanceParity ? 'Sim (Equilibrado)' : 'Livre'}
-                                    </button>
-                                  </div>
                                 </div>
 
                                 <div className="pt-2 border-t border-[#EDF2F7] flex items-center justify-between">
@@ -3601,18 +3516,20 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={handleGoToQuadroDeDezenas}
+                                    onClick={() => scrollToSwipeStep(4)}
                                     style={{ backgroundColor: cfg.accentColor }}
-                                    className="h-9 px-3.5 rounded-[5px] text-white text-[11px] font-extrabold flex items-center gap-1 shadow-2xs cursor-pointer whitespace-nowrap"
+                                    className="h-8 px-3 rounded-[5px] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                                   >
-                                    <span>Ir para Quadro de Dezenas</span>
+                                    <span>Próximo: Repetidas</span>
                                     <ChevronRight className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
                               </section>
-                                </div>
 
-                                {/* SEÇÃO E TABELA: MAIS REPETIDAS & MAIS ATRASADAS (ÚLTIMOS 3 OU 5 CONCURSOS) */}
+                              {/* ============================================================= */}
+                              {/* PASSO 5: MAIS REPETIDAS & MAIS ATRASADAS (ÚLTIMOS 3 OU 5)     */}
+                              {/* ============================================================= */}
+                              <div className="w-full shrink-0 snap-center space-y-2.5">
                                 <DelayedRepeatedTable
                                   stats={lotteryStats}
                                   windowSize={genRecentWindow}
@@ -3678,11 +3595,32 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                     );
                                   }}
                                 />
+
+                                <div className="caixa-card p-3 flex items-center justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => scrollToSwipeStep(3)}
+                                    className="h-8 px-3 rounded-[5px] bg-[#F1F5F9] text-[#334155] text-[11px] font-bold cursor-pointer"
+                                  >
+                                    ← Anterior
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={handleGoToQuadroDeDezenas}
+                                    style={{ backgroundColor: cfg.accentColor }}
+                                    className="h-9 px-3.5 rounded-[5px] text-white text-[11px] font-extrabold flex items-center gap-1 shadow-2xs cursor-pointer whitespace-nowrap"
+                                  >
+                                    <span>Ir para Quadro de Dezenas</span>
+                                    <ChevronRight className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                                </div>
                               </div>
                             )}
 
                             {/* =============================================================== */}
-                            {/* ABA DA DIREITA: QUADRO DE DEZENAS (VOLANTE GERAL INTERATIVO)    */}
+                            {/* ABA DA ESQUERDA: QUADRO DE DEZENAS (SELEÇÃO DIRETA + CONCLUIR)  */}
                             {/* =============================================================== */}
                             {genWorkspaceTab === 'QUADRO' &&
                               (() => {
@@ -3698,18 +3636,24 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                   0,
                                   genDozensCount - allChosenNumbers.length
                                 );
+                                const missingMinCount = Math.max(
+                                  0,
+                                  cfg.minNumbers - allChosenNumbers.length
+                                );
                                 const excessCount = Math.max(
                                   0,
                                   allChosenNumbers.length - genDozensCount
                                 );
-                                const isExactComplete =
-                                  allChosenNumbers.length === genDozensCount;
-                                const currentPriceInfo =
-                                  cfg.priceTable[genDozensCount] ||
-                                  cfg.priceTable[cfg.minNumbers];
-                                const currentBoardSig = `${genLotteryType}:${allChosenNumbers.join('-')}`;
-                                const isBoardAlreadySaved =
-                                  isExactComplete && lastSavedBoardSig === currentBoardSig;
+                                const canConcludeBoard =
+                                  allChosenNumbers.length >= cfg.minNumbers &&
+                                  allChosenNumbers.length <= cfg.maxNumbers &&
+                                  excessCount === 0;
+                                const activeBoardPrice = canConcludeBoard
+                                  ? getOfficialLotteryBetPrice(
+                                      genLotteryType,
+                                      allChosenNumbers.length
+                                    )
+                                  : getOfficialLotteryBetPrice(genLotteryType, genDozensCount);
 
                                 // Grade fiel ao volante físico da Caixa (5x5 na Lotofácil, 7 col Dia de Sorte, 10 col demais)
                                 const gridColsClass =
@@ -3732,7 +3676,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                   <div role="tabpanel" className="space-y-3">
                                     <div className="flex items-center justify-between gap-2 px-0.5 pt-0.5">
                                       <p className="text-[11px] font-semibold text-[#475569] leading-snug">
-                                        Revise as dezenas marcadas e excluídas no volante, desfaça alterações, complete ou gere jogos.
+                                        Selecione ao menos {cfg.minNumbers} dezenas da {cfg.name} e toque em Concluir para salvar em Jogos Realizados e montar a próxima combinação.
                                       </p>
                                       {hasAnySelectionOrExclusion && (
                                         <button
@@ -3766,9 +3710,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                         </div>
                                         <div className="text-right shrink-0">
                                           <span className="block font-mono-tabular text-xs font-extrabold text-[#008B47]">
-                                            {formatCurrencyBRL(
-                                              currentPriceInfo?.price ?? cfg.baseSimpleBetPrice
-                                            )}
+                                            {formatCurrencyBRL(activeBoardPrice)}
                                           </span>
                                           <span className="block text-[10px] text-[#64748B]">
                                             por volante
@@ -3958,8 +3900,59 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                         </div>
                                       )}
 
-                                      {/* AÇÕES PRINCIPAIS DO VOLANTE INDIVIDUAL (LIVRE ESCOLHA OU COMPLETAR) */}
+                                      {/* AÇÕES PRINCIPAIS DO VOLANTE INDIVIDUAL (CONCLUIR -> JOGOS REALIZADOS + COMPLETAR) */}
                                       <div className="space-y-2 pt-1">
+                                        <button
+                                          type="button"
+                                          disabled={savingDirectBoardGame || !canConcludeBoard}
+                                          onClick={() =>
+                                            void handleSaveFinalBoardDirect(allChosenNumbers)
+                                          }
+                                          className="w-full min-h-[44px] px-4 rounded-[6px] bg-[#008B47] hover:bg-[#00743B] disabled:bg-[#CBD5E1] disabled:text-[#64748B] text-white font-display font-extrabold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
+                                        >
+                                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                          <span>
+                                            {savingDirectBoardGame
+                                              ? 'Salvando em Jogos Realizados...'
+                                              : canConcludeBoard
+                                                ? `Concluir (${allChosenNumbers.length} DZ · ${formatCurrencyBRL(
+                                                    activeBoardPrice
+                                                  )})`
+                                                : excessCount > 0
+                                                  ? `Concluir (desmarque ${excessCount} dezena${excessCount > 1 ? 's' : ''})`
+                                                  : `Concluir (faltam ${missingMinCount} ${
+                                                      missingMinCount === 1
+                                                        ? 'dezena'
+                                                        : 'dezenas'
+                                                    })`}
+                                          </span>
+                                        </button>
+
+                                        {sessionSavedRealizadosCount > 0 && (
+                                          <div className="rounded-[6px] bg-[#F0FDF4] border border-[#BBF7D0] px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-[#166534]">
+                                            <div className="min-w-0">
+                                              <span className="font-extrabold">
+                                                ✓ {sessionSavedRealizadosCount}{' '}
+                                                {sessionSavedRealizadosCount === 1
+                                                  ? 'jogo salvo'
+                                                  : 'jogos salvos'}{' '}
+                                                em Jogos Realizados
+                                              </span>
+                                              {lastSessionSavedNumbers && (
+                                                <span className="block text-[10px] text-[#15803D] font-mono-tabular truncate mt-0.5">
+                                                  Último:{' '}
+                                                  {lastSessionSavedNumbers
+                                                    .map((n) => String(n).padStart(2, '0'))
+                                                    .join(' · ')}
+                                                </span>
+                                              )}
+                                            </div>
+                                            <span className="text-[10px] font-bold text-[#15803D] shrink-0 whitespace-nowrap">
+                                              Pronto p/ próximo
+                                            </span>
+                                          </div>
+                                        )}
+
                                         {missingCount > 0 && (
                                           <button
                                             type="button"
@@ -3969,7 +3962,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                                 allEliminatedNumbers
                                               )
                                             }
-                                            className="w-full h-11 px-4 rounded-[6px] bg-[#0F172A] hover:bg-[#1E293B] text-white font-display font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                                            className="w-full h-10 px-4 rounded-[6px] bg-[#0F172A] hover:bg-[#1E293B] text-white font-display font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
                                           >
                                             <Wand2 className="w-4 h-4" />
                                             <span>
@@ -3980,58 +3973,6 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                               no volante
                                             </span>
                                           </button>
-                                        )}
-
-                                        {isExactComplete && (
-                                          <div className="space-y-2">
-                                            <button
-                                              type="button"
-                                              disabled={
-                                                savingDirectBoardGame || isBoardAlreadySaved
-                                              }
-                                              onClick={() =>
-                                                void handleSaveFinalBoardDirect(allChosenNumbers)
-                                              }
-                                              className="w-full h-11 px-4 rounded-[6px] bg-[#008B47] hover:bg-[#00743B] disabled:opacity-65 text-white font-display font-extrabold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
-                                            >
-                                              {isBoardAlreadySaved ? (
-                                                <>
-                                                  <CheckCircle2 className="w-4 h-4" />
-                                                  <span>Jogo salvo em Meus Jogos (Supabase)</span>
-                                                </>
-                                              ) : (
-                                                <>
-                                                  <Ticket className="w-4 h-4" />
-                                                  <span>
-                                                    {savingDirectBoardGame
-                                                      ? 'Salvando no banco de dados...'
-                                                      : `Salvar este Jogo em Meus Jogos (${genDozensCount} DZ · ${formatCurrencyBRL(
-                                                          currentPriceInfo?.price ??
-                                                            cfg.baseSimpleBetPrice
-                                                        )})`}
-                                                  </span>
-                                                </>
-                                              )}
-                                            </button>
-
-                                            {isBoardAlreadySaved && (
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  setGenStep1Fixed([]);
-                                                  setGenFixedNumbers([]);
-                                                  setGenSelectedFavNumbers([]);
-                                                  setLastSavedBoardSig(null);
-                                                }}
-                                                className="w-full h-9 px-3 rounded-[5px] bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#1E293B] text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                                              >
-                                                <RefreshCw className="w-3.5 h-3.5" />
-                                                <span>
-                                                  Limpar seleção verde p/ montar próximo jogo (mantém excluídas)
-                                                </span>
-                                              </button>
-                                            )}
-                                          </div>
                                         )}
                                       </div>
 
@@ -4080,16 +4021,6 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                                         </div>
                                       </div>
                                     </div>
-
-                                      <div className="pt-2 border-t border-[#EDF2F7] flex items-center justify-start">
-                                        <button
-                                          type="button"
-                                          onClick={() => handleBackToGeradorTab(3)}
-                                          className="h-8 px-3 rounded-[5px] bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#334155] text-[11px] font-bold transition-colors cursor-pointer"
-                                        >
-                                          ← Voltar ao Gerador de Jogos
-                                        </button>
-                                      </div>
                                     </section>
                                   </div>
                                 );
