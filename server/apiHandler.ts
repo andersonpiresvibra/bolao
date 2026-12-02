@@ -1,4 +1,9 @@
-import { getDefaultLotteryStats } from '../src/utils/lotteryMath.ts';
+import {
+  LOTTERY_CONFIGS,
+  OFFICIAL_LOTTERY_PRICES_VERSION,
+  getDefaultLotteryStats,
+  getOfficialLotteryPricesSnapshot,
+} from '../src/utils/lotteryMath.ts';
 import type { LotteryType } from '../src/types.ts';
 import {
   isSupabaseConfigured,
@@ -175,6 +180,11 @@ async function handleLotteryStats(rawLotteryType: string): Promise<Response> {
   }
 
   const baseStats = getDefaultLotteryStats(lotteryType);
+  const cfg = LOTTERY_CONFIGS[lotteryType];
+  baseStats.officialBetPrices = {
+    baseSimpleBetPrice: cfg.baseSimpleBetPrice,
+    priceTable: cfg.priceTable,
+  };
   const apiSlug = SLUG_BY_LOTTERY[lotteryType];
 
   const fetchJsonWithTimeout = async (url: string, ms: number): Promise<any | null> => {
@@ -196,7 +206,7 @@ async function handleLotteryStats(rawLotteryType: string): Promise<Response> {
   try {
     let rawData = await fetchJsonWithTimeout(
       `https://servicebus2.caixa.gov.br/portaldeloterias/api/${apiSlug}`,
-      4000
+      1800
     );
     const usedOfficialCaixa = Boolean(rawData && (rawData.numero || rawData.concurso));
 
@@ -204,6 +214,13 @@ async function handleLotteryStats(rawLotteryType: string): Promise<Response> {
       rawData = await fetchJsonWithTimeout(
         `https://loteriascaixa-api.herokuapp.com/api/${apiSlug}/latest`,
         4000
+      );
+    }
+
+    if (!rawData || !(rawData.numero || rawData.concurso)) {
+      rawData = await fetchJsonWithTimeout(
+        `https://api.guidi.dev.br/loteria/${apiSlug}/ultimo`,
+        3500
       );
     }
 
@@ -266,15 +283,19 @@ async function handleLotteryStats(rawLotteryType: string): Promise<Response> {
               latestNum - 4,
             ].map(async (cNum) => {
               const safeNum = Math.trunc(cNum);
-              const pData =
-                (await fetchJsonWithTimeout(
-                  `https://servicebus2.caixa.gov.br/portaldeloterias/api/${apiSlug}/${safeNum}`,
-                  2200
-                )) ||
-                (await fetchJsonWithTimeout(
-                  `https://loteriascaixa-api.herokuapp.com/api/${apiSlug}/${safeNum}`,
-                  2200
-                ));
+              const pData = usedOfficialCaixa
+                ? (await fetchJsonWithTimeout(
+                    `https://servicebus2.caixa.gov.br/portaldeloterias/api/${apiSlug}/${safeNum}`,
+                    2000
+                  )) ||
+                  (await fetchJsonWithTimeout(
+                    `https://loteriascaixa-api.herokuapp.com/api/${apiSlug}/${safeNum}`,
+                    2200
+                  ))
+                : await fetchJsonWithTimeout(
+                    `https://loteriascaixa-api.herokuapp.com/api/${apiSlug}/${safeNum}`,
+                    2200
+                  );
               const pDezenas = pData
                 ? Array.isArray(pData.listaDezenas)
                   ? pData.listaDezenas
@@ -432,7 +453,16 @@ export async function handleApiRequest(request: Request): Promise<Response> {
     }
   }
 
-  // 1.0 Lottery stats
+  // 1.0 Official Caixa bet prices tariff table
+  if (method === 'GET' && pathname === '/api/lottery-prices') {
+    return jsonResponse({
+      version: OFFICIAL_LOTTERY_PRICES_VERSION,
+      updatedAt: new Date().toISOString(),
+      prices: getOfficialLotteryPricesSnapshot(),
+    });
+  }
+
+  // 1.0b Lottery stats
   if (method === 'GET' && pathname.startsWith('/api/lottery-stats/')) {
     const rawParam = pathname.slice('/api/lottery-stats/'.length);
     const decoded = safeDecodeParam(rawParam);

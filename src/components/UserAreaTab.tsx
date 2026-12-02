@@ -16,6 +16,8 @@ import {
   ALL_LOTTERY_TYPES,
   LOTTERY_CONFIGS,
   formatCurrencyBRL,
+  getOfficialLotteryBetPrice,
+  applySyncedLotteryPrices,
   calculateCompanyMostPlayedNumbers,
   getDefaultLotteryStats,
   formatRelativeDrawDate,
@@ -344,10 +346,25 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
   const [lotteryStats, setLotteryStats] = useState<LotteryStatsResponse>(() =>
     getDefaultLotteryStats(initialCachedLottery)
   );
+  const [statsByLottery, setStatsByLottery] = useState<
+    Partial<Record<LotteryType, LotteryStatsResponse>>
+  >({});
+  const [, setPricesSyncTick] = useState(0);
+  const latestStatsReqIdRef = useRef(0);
   const [generatedPalpites, setGeneratedPalpites] = useState<GeneratedPalpiteItem[]>(() => {
     try {
       const saved = localStorage.getItem('bvmega_generated_palpites');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.map((p: GeneratedPalpiteItem) => ({
+            ...p,
+            cost:
+              getOfficialLotteryBetPrice(p.lotteryType, p.numbers?.length || 0) ||
+              p.cost,
+          }));
+        }
+      }
     } catch {}
     return [];
   });
@@ -449,17 +466,67 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
     });
   };
 
+  useEffect(() => {
+    let active = true;
+    fetch('/api/lottery-prices', { cache: 'no-store' })
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((payload) => {
+        if (!active || !payload?.prices) return;
+        const changed = applySyncedLotteryPrices(payload.prices);
+        if (changed) {
+          setPricesSyncTick((t) => t + 1);
+        }
+        setGeneratedPalpites((prev) => {
+          if (prev.length === 0) return prev;
+          let updatedAny = false;
+          const next = prev.map((p) => {
+            const officialCost = getOfficialLotteryBetPrice(p.lotteryType, p.numbers.length);
+            if (officialCost > 0 && officialCost !== p.cost) {
+              updatedAny = true;
+              return { ...p, cost: officialCost };
+            }
+            return p;
+          });
+          return updatedAny ? next : prev;
+        });
+      })
+      .catch(() => {
+        // Offline fallback keeps bundled official Caixa tariff table
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const fetchLotteryStatsFromApi = async (lt: LotteryType) => {
+    const reqId = ++latestStatsReqIdRef.current;
     try {
-      const resp = await fetch(`/api/lottery-stats/${lt}`);
+      const resp = await fetch(`/api/lottery-stats/${encodeURIComponent(lt)}`, {
+        cache: 'no-store',
+      });
       if (resp.ok) {
         const data = (await resp.json()) as LotteryStatsResponse;
-        setLotteryStats(data);
-      } else {
-        setLotteryStats(getDefaultLotteryStats(lt));
+        if (data.officialBetPrices) {
+          const changed = applySyncedLotteryPrices({ [lt]: data.officialBetPrices });
+          if (changed) setPricesSyncTick((t) => t + 1);
+        }
+        setStatsByLottery((prev) => ({ ...prev, [lt]: data }));
+        if (reqId === latestStatsReqIdRef.current) {
+          setLotteryStats(data);
+        }
+        return;
+      }
+      if (reqId === latestStatsReqIdRef.current) {
+        setLotteryStats((prev) =>
+          prev.lotteryType === lt ? prev : getDefaultLotteryStats(lt)
+        );
       }
     } catch {
-      setLotteryStats(getDefaultLotteryStats(lt));
+      if (reqId === latestStatsReqIdRef.current) {
+        setLotteryStats((prev) =>
+          prev.lotteryType === lt ? prev : getDefaultLotteryStats(lt)
+        );
+      }
     }
   };
 
@@ -469,9 +536,10 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
     const isSwitching = prevLotteryRef.current !== genLotteryType;
     prevLotteryRef.current = genLotteryType;
 
-    const nextStats = getDefaultLotteryStats(genLotteryType);
-    setLotteryStats(nextStats);
-    fetchLotteryStatsFromApi(genLotteryType);
+    setLotteryStats(
+      statsByLottery[genLotteryType] || getDefaultLotteryStats(genLotteryType)
+    );
+    void fetchLotteryStatsFromApi(genLotteryType);
     setGenStep1Pending([]);
     setGenStep3Pending([]);
     setLastSavedBoardSig(null);
@@ -1114,9 +1182,7 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
   }, [currentUser.effectiveGames]);
 
   const buildEffectiveGameFromPalpite = (item: GeneratedPalpiteItem): EffectiveGame => {
-    const cfg = LOTTERY_CONFIGS[item.lotteryType];
-    const pInfo = cfg.priceTable[item.numbers.length] || cfg.priceTable[cfg.minNumbers];
-    const cost = item.cost || pInfo?.price || cfg.baseSimpleBetPrice;
+    const cost = getOfficialLotteryBetPrice(item.lotteryType, item.numbers.length);
     const contestNum =
       lotteryStats.nextContest?.contestNumber ||
       lotteryStats.latestContest?.contestNumber ||
@@ -1985,8 +2051,11 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                         onClick={() => {
                           setMeusJogosSelectedLottery(lt);
                           setMeusJogosContestMode(null);
-                          setGenLotteryType(lt);
-                          fetchLotteryStatsFromApi(lt);
+                          if (genLotteryType === lt) {
+                            void fetchLotteryStatsFromApi(lt);
+                          } else {
+                            setGenLotteryType(lt);
+                          }
                         }}
                         style={{ backgroundColor: exactLogoBgByLottery[lt] }}
                         className="w-full h-20 px-4 cursor-pointer overflow-hidden rounded-[8px] shadow-sm hover:shadow-md hover:opacity-95 active:scale-[0.99] transition-all flex items-center justify-center"
@@ -2010,9 +2079,10 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                     const lt = meusJogosSelectedLottery;
                     const cfg = LOTTERY_CONFIGS[lt];
                     const ltStats =
-                      lotteryStats.lotteryType === lt
+                      statsByLottery[lt] ||
+                      (lotteryStats.lotteryType === lt
                         ? lotteryStats
-                        : getDefaultLotteryStats(lt);
+                        : getDefaultLotteryStats(lt));
                     const nextContest =
                       ltStats.nextContest || getDefaultLotteryStats(lt).nextContest!;
                     const relativeDrawLabel = formatRelativeDrawDate(nextContest.drawDate);
@@ -2179,9 +2249,10 @@ export const UserAreaTab: React.FC<UserAreaTabProps> = ({
                     const lt = meusJogosSelectedLottery;
                     const specialTitle = getModalityDisplayName(lt, 'SPECIAL');
                     const ltStats =
-                      lotteryStats.lotteryType === lt
+                      statsByLottery[lt] ||
+                      (lotteryStats.lotteryType === lt
                         ? lotteryStats
-                        : getDefaultLotteryStats(lt);
+                        : getDefaultLotteryStats(lt));
                     const specialContest = getSpecialContestInfo(
                       lt,
                       ltStats.latestContest?.contestNumber

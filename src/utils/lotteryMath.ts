@@ -43,24 +43,24 @@ export const LOTTERY_CONFIGS: Record<LotteryType, LotteryRulesConfig> = {
     minNumbers: 6,
     maxNumbers: 20,
     totalPoolNumbers: 60,
-    baseSimpleBetPrice: 5.0,
+    baseSimpleBetPrice: 6.0,
     prizeTiers: ['Sena (6 acertos)', 'Quina (5 acertos)', 'Quadra (4 acertos)'],
     priceTable: {
-      6: { betsEquivalent: 1, price: 5.0, probabilityOneIn: 50063860 },
-      7: { betsEquivalent: 7, price: 35.0, probabilityOneIn: 7151980 },
-      8: { betsEquivalent: 28, price: 140.0, probabilityOneIn: 1787995 },
-      9: { betsEquivalent: 84, price: 420.0, probabilityOneIn: 595998 },
-      10: { betsEquivalent: 210, price: 1050.0, probabilityOneIn: 238399 },
-      11: { betsEquivalent: 462, price: 2310.0, probabilityOneIn: 108363 },
-      12: { betsEquivalent: 924, price: 4620.0, probabilityOneIn: 54182 },
-      13: { betsEquivalent: 1716, price: 8580.0, probabilityOneIn: 29175 },
-      14: { betsEquivalent: 3003, price: 15015.0, probabilityOneIn: 16671 },
-      15: { betsEquivalent: 5005, price: 25025.0, probabilityOneIn: 10003 },
-      16: { betsEquivalent: 8008, price: 40040.0, probabilityOneIn: 6252 },
-      17: { betsEquivalent: 12376, price: 61880.0, probabilityOneIn: 4045 },
-      18: { betsEquivalent: 18564, price: 92820.0, probabilityOneIn: 2697 },
-      19: { betsEquivalent: 27132, price: 135660.0, probabilityOneIn: 1845 },
-      20: { betsEquivalent: 38760, price: 193800.0, probabilityOneIn: 1292 },
+      6: { betsEquivalent: 1, price: 6.0, probabilityOneIn: 50063860 },
+      7: { betsEquivalent: 7, price: 42.0, probabilityOneIn: 7151980 },
+      8: { betsEquivalent: 28, price: 168.0, probabilityOneIn: 1787995 },
+      9: { betsEquivalent: 84, price: 504.0, probabilityOneIn: 595998 },
+      10: { betsEquivalent: 210, price: 1260.0, probabilityOneIn: 238399 },
+      11: { betsEquivalent: 462, price: 2772.0, probabilityOneIn: 108363 },
+      12: { betsEquivalent: 924, price: 5544.0, probabilityOneIn: 54182 },
+      13: { betsEquivalent: 1716, price: 10296.0, probabilityOneIn: 29175 },
+      14: { betsEquivalent: 3003, price: 18018.0, probabilityOneIn: 16671 },
+      15: { betsEquivalent: 5005, price: 30030.0, probabilityOneIn: 10003 },
+      16: { betsEquivalent: 8008, price: 48048.0, probabilityOneIn: 6252 },
+      17: { betsEquivalent: 12376, price: 74256.0, probabilityOneIn: 4045 },
+      18: { betsEquivalent: 18564, price: 111384.0, probabilityOneIn: 2697 },
+      19: { betsEquivalent: 27132, price: 162792.0, probabilityOneIn: 1845 },
+      20: { betsEquivalent: 38760, price: 232560.0, probabilityOneIn: 1292 },
     },
     // Historical Official All-Time Most Drawn & Played Numbers (Mega-Sena)
     allTimeMostPlayed: [
@@ -99,15 +99,15 @@ export const LOTTERY_CONFIGS: Record<LotteryType, LotteryRulesConfig> = {
     minNumbers: 15,
     maxNumbers: 20,
     totalPoolNumbers: 25,
-    baseSimpleBetPrice: 3.0,
+    baseSimpleBetPrice: 3.5,
     prizeTiers: ['15 pontos', '14 pontos', '13 pontos', '12 pontos', '11 pontos'],
     priceTable: {
-      15: { betsEquivalent: 1, price: 3.0, probabilityOneIn: 3268760 },
-      16: { betsEquivalent: 16, price: 48.0, probabilityOneIn: 204298 },
-      17: { betsEquivalent: 136, price: 408.0, probabilityOneIn: 24035 },
-      18: { betsEquivalent: 816, price: 2448.0, probabilityOneIn: 4006 },
-      19: { betsEquivalent: 3876, price: 11628.0, probabilityOneIn: 843 },
-      20: { betsEquivalent: 15504, price: 46512.0, probabilityOneIn: 211 },
+      15: { betsEquivalent: 1, price: 3.5, probabilityOneIn: 3268760 },
+      16: { betsEquivalent: 16, price: 56.0, probabilityOneIn: 204298 },
+      17: { betsEquivalent: 136, price: 476.0, probabilityOneIn: 24035 },
+      18: { betsEquivalent: 816, price: 2856.0, probabilityOneIn: 4006 },
+      19: { betsEquivalent: 3876, price: 13566.0, probabilityOneIn: 843 },
+      20: { betsEquivalent: 15504, price: 54264.0, probabilityOneIn: 211 },
     },
     allTimeMostPlayed: [
       { number: 20, drawnCount: 2118, frequencyPct: 62.8 },
@@ -148,20 +148,20 @@ export const LOTTERY_CONFIGS: Record<LotteryType, LotteryRulesConfig> = {
     minNumbers: 5,
     maxNumbers: 15,
     totalPoolNumbers: 80,
-    baseSimpleBetPrice: 2.5,
+    baseSimpleBetPrice: 3.0,
     prizeTiers: ['Quina (5 acertos)', 'Quadra (4 acertos)', 'Terno (3 acertos)', 'Duque (2 acertos)'],
     priceTable: {
-      5: { betsEquivalent: 1, price: 2.5, probabilityOneIn: 24040016 },
-      6: { betsEquivalent: 6, price: 15.0, probabilityOneIn: 4006669 },
-      7: { betsEquivalent: 21, price: 52.5, probabilityOneIn: 1144763 },
-      8: { betsEquivalent: 56, price: 140.0, probabilityOneIn: 429286 },
-      9: { betsEquivalent: 126, price: 315.0, probabilityOneIn: 190794 },
-      10: { betsEquivalent: 252, price: 630.0, probabilityOneIn: 95396 },
-      11: { betsEquivalent: 462, price: 1155.0, probabilityOneIn: 52035 },
-      12: { betsEquivalent: 792, price: 1980.0, probabilityOneIn: 30354 },
-      13: { betsEquivalent: 1287, price: 3217.5, probabilityOneIn: 18679 },
-      14: { betsEquivalent: 2002, price: 5005.0, probabilityOneIn: 12008 },
-      15: { betsEquivalent: 3003, price: 7507.5, probabilityOneIn: 8005 },
+      5: { betsEquivalent: 1, price: 3.0, probabilityOneIn: 24040016 },
+      6: { betsEquivalent: 6, price: 18.0, probabilityOneIn: 4006669 },
+      7: { betsEquivalent: 21, price: 63.0, probabilityOneIn: 1144763 },
+      8: { betsEquivalent: 56, price: 168.0, probabilityOneIn: 429286 },
+      9: { betsEquivalent: 126, price: 378.0, probabilityOneIn: 190794 },
+      10: { betsEquivalent: 252, price: 756.0, probabilityOneIn: 95396 },
+      11: { betsEquivalent: 462, price: 1386.0, probabilityOneIn: 52035 },
+      12: { betsEquivalent: 792, price: 2376.0, probabilityOneIn: 30354 },
+      13: { betsEquivalent: 1287, price: 3861.0, probabilityOneIn: 18679 },
+      14: { betsEquivalent: 2002, price: 6006.0, probabilityOneIn: 12008 },
+      15: { betsEquivalent: 3003, price: 9009.0, probabilityOneIn: 8005 },
     },
     allTimeMostPlayed: [
       { number: 4, drawnCount: 469, frequencyPct: 7.4 },
@@ -237,19 +237,19 @@ export const LOTTERY_CONFIGS: Record<LotteryType, LotteryRulesConfig> = {
     minNumbers: 6,
     maxNumbers: 15,
     totalPoolNumbers: 50,
-    baseSimpleBetPrice: 2.5,
+    baseSimpleBetPrice: 3.0,
     prizeTiers: ['Sena (6 acertos)', 'Quina (5 acertos)', 'Quadra (4 acertos)', 'Terno (3 acertos)'],
     priceTable: {
-      6: { betsEquivalent: 1, price: 2.5, probabilityOneIn: 15890700 },
-      7: { betsEquivalent: 7, price: 17.5, probabilityOneIn: 2270100 },
-      8: { betsEquivalent: 28, price: 70.0, probabilityOneIn: 567525 },
-      9: { betsEquivalent: 84, price: 210.0, probabilityOneIn: 189175 },
-      10: { betsEquivalent: 210, price: 525.0, probabilityOneIn: 75670 },
-      11: { betsEquivalent: 462, price: 1155.0, probabilityOneIn: 34395 },
-      12: { betsEquivalent: 924, price: 2310.0, probabilityOneIn: 17197 },
-      13: { betsEquivalent: 1716, price: 4290.0, probabilityOneIn: 9260 },
-      14: { betsEquivalent: 3003, price: 7507.5, probabilityOneIn: 5291 },
-      15: { betsEquivalent: 5005, price: 12512.5, probabilityOneIn: 3174 },
+      6: { betsEquivalent: 1, price: 3.0, probabilityOneIn: 15890700 },
+      7: { betsEquivalent: 7, price: 21.0, probabilityOneIn: 2270100 },
+      8: { betsEquivalent: 28, price: 84.0, probabilityOneIn: 567525 },
+      9: { betsEquivalent: 84, price: 252.0, probabilityOneIn: 189175 },
+      10: { betsEquivalent: 210, price: 630.0, probabilityOneIn: 75670 },
+      11: { betsEquivalent: 462, price: 1386.0, probabilityOneIn: 34395 },
+      12: { betsEquivalent: 924, price: 2772.0, probabilityOneIn: 17197 },
+      13: { betsEquivalent: 1716, price: 5148.0, probabilityOneIn: 9260 },
+      14: { betsEquivalent: 3003, price: 9009.0, probabilityOneIn: 5291 },
+      15: { betsEquivalent: 5005, price: 15015.0, probabilityOneIn: 3174 },
     },
     allTimeMostPlayed: [
       { number: 39, drawnCount: 382, frequencyPct: 14.1 },
@@ -371,17 +371,17 @@ export const LOTTERY_CONFIGS: Record<LotteryType, LotteryRulesConfig> = {
     minNumbers: 7,
     maxNumbers: 14,
     totalPoolNumbers: 70,
-    baseSimpleBetPrice: 2.5,
+    baseSimpleBetPrice: 3.0,
     prizeTiers: ['7 colunas', '6 colunas', '5 colunas', '4 colunas', '3 colunas'],
     priceTable: {
-      7: { betsEquivalent: 1, price: 2.5, probabilityOneIn: 10000000 },
-      8: { betsEquivalent: 2, price: 5.0, probabilityOneIn: 5000000 },
-      9: { betsEquivalent: 4, price: 10.0, probabilityOneIn: 2500000 },
-      10: { betsEquivalent: 8, price: 20.0, probabilityOneIn: 1250000 },
-      11: { betsEquivalent: 16, price: 40.0, probabilityOneIn: 625000 },
-      12: { betsEquivalent: 32, price: 80.0, probabilityOneIn: 312500 },
-      13: { betsEquivalent: 64, price: 160.0, probabilityOneIn: 156250 },
-      14: { betsEquivalent: 128, price: 320.0, probabilityOneIn: 78125 },
+      7: { betsEquivalent: 1, price: 3.0, probabilityOneIn: 10000000 },
+      8: { betsEquivalent: 2, price: 6.0, probabilityOneIn: 5000000 },
+      9: { betsEquivalent: 4, price: 12.0, probabilityOneIn: 2500000 },
+      10: { betsEquivalent: 8, price: 24.0, probabilityOneIn: 1250000 },
+      11: { betsEquivalent: 16, price: 48.0, probabilityOneIn: 625000 },
+      12: { betsEquivalent: 32, price: 96.0, probabilityOneIn: 312500 },
+      13: { betsEquivalent: 64, price: 192.0, probabilityOneIn: 156250 },
+      14: { betsEquivalent: 128, price: 384.0, probabilityOneIn: 78125 },
     },
     allTimeMostPlayed: [
       { number: 7, drawnCount: 95, frequencyPct: 14.8 },
@@ -454,14 +454,14 @@ export const LOTTERY_CONFIGS: Record<LotteryType, LotteryRulesConfig> = {
     minNumbers: 14,
     maxNumbers: 18,
     totalPoolNumbers: 42,
-    baseSimpleBetPrice: 3.0,
+    baseSimpleBetPrice: 4.0,
     prizeTiers: ['14 acertos (1ª faixa)', '13 acertos (2ª faixa)'],
     priceTable: {
-      14: { betsEquivalent: 1, price: 3.0, probabilityOneIn: 4782969 },
-      15: { betsEquivalent: 2, price: 6.0, probabilityOneIn: 2391484 },
-      16: { betsEquivalent: 4, price: 12.0, probabilityOneIn: 1195742 },
-      17: { betsEquivalent: 8, price: 24.0, probabilityOneIn: 597871 },
-      18: { betsEquivalent: 16, price: 48.0, probabilityOneIn: 298935 },
+      14: { betsEquivalent: 1, price: 4.0, probabilityOneIn: 4782969 },
+      15: { betsEquivalent: 2, price: 8.0, probabilityOneIn: 2391484 },
+      16: { betsEquivalent: 4, price: 16.0, probabilityOneIn: 1195742 },
+      17: { betsEquivalent: 8, price: 32.0, probabilityOneIn: 597871 },
+      18: { betsEquivalent: 16, price: 64.0, probabilityOneIn: 298935 },
     },
     allTimeMostPlayed: [
       { number: 1, drawnCount: 620, frequencyPct: 48.0 },
@@ -483,6 +483,91 @@ export const LOTTERY_CONFIGS: Record<LotteryType, LotteryRulesConfig> = {
     ],
   },
 };
+
+export const OFFICIAL_LOTTERY_PRICES_VERSION = 'caixa-2025-07';
+
+export interface LotteryPriceTariff {
+  baseSimpleBetPrice: number;
+  priceTable: Record<number, { betsEquivalent: number; price: number; probabilityOneIn: number }>;
+}
+
+/**
+ * Returns the canonical official Caixa bet price for a lottery type and number count.
+ */
+export function getOfficialLotteryBetPrice(
+  lotteryType: LotteryType,
+  dozensCount: number
+): number {
+  const cfg = LOTTERY_CONFIGS[lotteryType];
+  if (!cfg) return 0;
+  const entry = cfg.priceTable[dozensCount] || cfg.priceTable[cfg.minNumbers];
+  const rawPrice = entry?.price ?? cfg.baseSimpleBetPrice;
+  return Number(rawPrice.toFixed(2));
+}
+
+/**
+ * Exports the authoritative price tariff snapshot for all 10 lotteries (served via /api/lottery-prices).
+ */
+export function getOfficialLotteryPricesSnapshot(): Record<LotteryType, LotteryPriceTariff> {
+  const result = {} as Record<LotteryType, LotteryPriceTariff>;
+  for (const lt of ALL_LOTTERY_TYPES) {
+    const cfg = LOTTERY_CONFIGS[lt];
+    result[lt] = {
+      baseSimpleBetPrice: cfg.baseSimpleBetPrice,
+      priceTable: cfg.priceTable,
+    };
+  }
+  return result;
+}
+
+/**
+ * Synchronizes LOTTERY_CONFIGS in-memory with authoritative prices received from the server.
+ */
+export function applySyncedLotteryPrices(
+  pricesMap?: Partial<Record<LotteryType, Partial<LotteryPriceTariff>>>
+): boolean {
+  if (!pricesMap || typeof pricesMap !== 'object') return false;
+  let changed = false;
+  for (const lt of ALL_LOTTERY_TYPES) {
+    const incoming = pricesMap[lt];
+    if (!incoming) continue;
+    const cfg = LOTTERY_CONFIGS[lt];
+    if (
+      typeof incoming.baseSimpleBetPrice === 'number' &&
+      Number.isFinite(incoming.baseSimpleBetPrice) &&
+      incoming.baseSimpleBetPrice > 0 &&
+      incoming.baseSimpleBetPrice !== cfg.baseSimpleBetPrice
+    ) {
+      cfg.baseSimpleBetPrice = Number(incoming.baseSimpleBetPrice.toFixed(2));
+      changed = true;
+    }
+    if (incoming.priceTable && typeof incoming.priceTable === 'object') {
+      for (const [dzKey, row] of Object.entries(incoming.priceTable)) {
+        const dz = Number(dzKey);
+        if (
+          !Number.isFinite(dz) ||
+          !row ||
+          typeof row.price !== 'number' ||
+          !Number.isFinite(row.price) ||
+          row.price <= 0
+        ) {
+          continue;
+        }
+        const existing = cfg.priceTable[dz];
+        const nextPrice = Number(row.price.toFixed(2));
+        if (!existing || existing.price !== nextPrice) {
+          cfg.priceTable[dz] = {
+            betsEquivalent: existing?.betsEquivalent ?? row.betsEquivalent ?? 1,
+            price: nextPrice,
+            probabilityOneIn: existing?.probabilityOneIn ?? row.probabilityOneIn ?? 1,
+          };
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed;
+}
 
 export function formatCurrencyBRL(value: number): string {
   return new Intl.NumberFormat('pt-BR', {
@@ -591,6 +676,7 @@ export interface LotteryStatsResponse {
   hotNumbers: LotteryFrequencyItem[];
   coldNumbers: LotteryFrequencyItem[];
   allFrequencies: LotteryFrequencyItem[];
+  officialBetPrices?: LotteryPriceTariff;
 }
 
 export function formatRelativeDrawDate(drawDateBR: string): string {

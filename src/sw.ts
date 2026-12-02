@@ -6,7 +6,6 @@ import {
   CacheFirst,
   NetworkFirst,
   NetworkOnly,
-  StaleWhileRevalidate,
 } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
@@ -97,15 +96,18 @@ registerRoute(
   })
 );
 
-// Cache Caixa lottery stats for offline availability (never cache auth/payments/state)
+// Always fetch fresh Caixa lottery stats & official prices from network first,
+// falling back to offline cache only when unreachable
 registerRoute(
   ({ url, request }) =>
-    request.method === 'GET' && url.pathname.startsWith('/api/lottery-stats/'),
-  new StaleWhileRevalidate({
+    request.method === 'GET' &&
+    (url.pathname.startsWith('/api/lottery-stats/') || url.pathname === '/api/lottery-prices'),
+  new NetworkFirst({
     cacheName: 'lottery-stats-cache',
+    networkTimeoutSeconds: 4,
     plugins: [
       new CacheableResponsePlugin({ statuses: [200] }),
-      new ExpirationPlugin({ maxEntries: 16, maxAgeSeconds: 60 * 60 * 24 }),
+      new ExpirationPlugin({ maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 }),
     ],
   })
 );

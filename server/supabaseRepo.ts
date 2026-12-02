@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { LOTTERY_CONFIGS, type LotteryStatsResponse } from '../src/utils/lotteryMath.ts';
+import {
+  LOTTERY_CONFIGS,
+  getOfficialLotteryBetPrice,
+  type LotteryStatsResponse,
+} from '../src/utils/lotteryMath.ts';
 import {
   isAsaasConfigured,
   getAsaasEnvironment,
@@ -569,15 +573,25 @@ export async function fetchFullDatabaseState(
   const effGamesByUser = new Map<string, EffectiveGame[]>();
   for (const row of effGamesRes.data || []) {
     const list = effGamesByUser.get(row.user_id) || [];
+    const lt = row.lottery_type as LotteryType;
+    const nums = (row.numbers || []).map(Number);
+    const status = row.status as EffectiveGame['status'];
+    const canonicalCost = getOfficialLotteryBetPrice(lt, nums.length);
+    const effectiveCost =
+      status === 'FEITO'
+        ? Number(row.cost || canonicalCost || 0)
+        : canonicalCost > 0
+          ? canonicalCost
+          : Number(row.cost || 0);
     list.push({
       id: row.id,
       label: row.label,
-      lotteryType: row.lottery_type as LotteryType,
+      lotteryType: lt,
       contestMode: row.contest_mode as 'REGULAR' | 'SPECIAL',
       contestNumber: row.contest_number,
-      numbers: (row.numbers || []).map(Number),
-      cost: Number(row.cost || 0),
-      status: row.status as EffectiveGame['status'],
+      numbers: nums,
+      cost: effectiveCost,
+      status,
       createdAt: row.created_at,
     });
     effGamesByUser.set(row.user_id, list);
@@ -1162,12 +1176,11 @@ function sanitizeEffectiveGameRow(g: any, userId: string) {
     return null;
   }
 
-  const pInfo = cfg.priceTable[numbers.length] || cfg.priceTable[cfg.minNumbers];
-  const parsedCost = Number(g?.cost);
+  const canonicalCost = getOfficialLotteryBetPrice(lotteryType, numbers.length);
   const cost =
-    Number.isFinite(parsedCost) && parsedCost >= 0
-      ? Number(parsedCost.toFixed(2))
-      : Number((pInfo?.price ?? cfg.baseSimpleBetPrice).toFixed(2));
+    canonicalCost > 0
+      ? canonicalCost
+      : Number((cfg.priceTable[cfg.minNumbers]?.price ?? cfg.baseSimpleBetPrice).toFixed(2));
 
   const status = ['ELABORADO', 'A_FAZER', 'FEITO'].includes(g?.status)
     ? (g.status as EffectiveGame['status'])
@@ -1323,11 +1336,11 @@ export async function updateUserEffectiveGameSupabase(
         };
       }
       updatePayload.numbers = cleanNums;
-      const pInfo = cfg.priceTable[cleanNums.length] || cfg.priceTable[cfg.minNumbers];
+      const canonicalCost = getOfficialLotteryBetPrice(cfg.type, cleanNums.length);
       updatePayload.cost =
-        patch?.cost !== undefined && Number.isFinite(Number(patch.cost)) && Number(patch.cost) >= 0
-          ? Number(Number(patch.cost).toFixed(2))
-          : Number((pInfo?.price ?? existing.cost ?? cfg.baseSimpleBetPrice).toFixed(2));
+        canonicalCost > 0
+          ? canonicalCost
+          : Number((existing.cost ?? cfg.baseSimpleBetPrice).toFixed(2));
     } else if (patch?.cost !== undefined && Number.isFinite(Number(patch.cost)) && Number(patch.cost) >= 0) {
       updatePayload.cost = Number(Number(patch.cost).toFixed(2));
     }
